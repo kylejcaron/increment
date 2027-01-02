@@ -230,6 +230,8 @@ You gain an interval that holds when the index is wrong, and you find fewer effe
 
 **It falls short for changes much larger than the checked ones.** The last two rows should read 95%. The wrong index here gives one column too much weight, so a large change is off by more than the past ones were. More past experiments do not help: the interval only gets narrower. Under a verdict, one sentence names this limit, and another says when the change moved the index further than any checked one did. For such a change, check the index on experiments of that size, or wait for the outcome.
 
+**It cannot help with a new kind of change.** In one simulation the change cut repeat revenue, which no checked change had touched. The calibrated interval held the truth in 45% of runs, the index alone in 42% ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row), with the other worlds).
+
 Full detail keeps the row without the past experiments in `uncalibrated`, `uncalibrated_lower` and `uncalibrated_upper`. Read it where the checked experiments tell you nothing about this change; it rests on the four conditions again. Adding one experiment to a check can teach a first slope, and so change the next row.
 
 ## Check it on other users
@@ -355,7 +357,7 @@ You may stop at any look: the interval holds at every one. Without `role=` the r
 
 **A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
 
-In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)).
+In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). For a calibrated row it was at most 0.011 for a change of the usual size, whether the index was right or wrong. With a wrong index and a change 2.5 times as large it reached 0.050 after 12 past experiments and 0.079 after 30.
 
 ## Segments and targeting
 

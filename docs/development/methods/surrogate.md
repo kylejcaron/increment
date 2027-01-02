@@ -215,7 +215,7 @@ One standard error is at most 0.007. The usual effect is the one of §7; the lar
 
 - How far the four conditions are from true: the change reaching the outcome only through the inputs, the weights being what moving a column does, the outcome being a line in them, and the experiment's users being like the past ones. A verdict on the row, at one readout or at a look, rests on them too.
 - The error of a model that scored a column, for a scored index.
-- What a check found, but for its slope: the gaps, their spread and the allowance move and widen no row, except that a calibrated row's interval takes in the slope's error and the spread of past experiments about it (section 7).
+- What a check found, but for its slope: the gaps, their spread and the allowance move and widen no row, except that a calibrated row's interval takes in the slope's error and the spread of past experiments about it (section 3).
 
 ## 7. Simulation
 
@@ -481,25 +481,92 @@ In *hidden-primary* the true loss is inside the margin, so a guardrail that clea
 
 ### The calibrated row
 
-A row with a learned slope is calibrated by it (section 2). Its interval adds the slope's error and the spread of past experiments about the line, so it is wider than today's. These figures come from simulation study S1 (seed 0, code at `fd7177326`): 14,000 histories in each base world and 5,000 in each failing world. "Calibrated holds" and "decides" are means over the histories where a slope was learned; today's row is on the same histories.
+How often the 95% interval of a row calibrated by a slope (section 3) holds the true long-term effect. Every past experiment and the new one have 16,000 users unless said otherwise, and the index is fitted on 5,000 past users. A change of the usual size is drawn as the past ones were. One readout was drawn 14,000 times for a right index, 3,000 for the experiments kept because they won, 1,000 for the unlike changes and about 5,000 for the rest; the looks 3,000 times. Seed 0; one standard error is at most 0.005 but in the table of unlike changes, where it is 0.02. Scripts: [one readout](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibration.py), [looks](https://github.com/kylejcaron/increment/blob/ef3d8d50a44243aac91242508a3faede19f33d92/scripts/simulate_calibrated_looks.py).
 
-| world, new change | learned | calibrated holds | today holds | decides: calibrated / today | width over today |
+In each table the first number is the calibrated row's and the second that of the index alone, on the same histories: those that taught a slope.
+
+**A right index.** Effects of the past experiments spread over twice their error.
+
+| Past experiments | Taught a slope | Held, usual change | Held, 2.5 times as large | Held, 25 times the users | Left out 0 with no effect | Found the usual change | Width over the index alone's, over waiting's |
+|---|---|---|---|---|---|---|---|
+| 4 | 0.26 | 0.994, 0.953 | 0.985, 0.950 | 0.998, 0.953 | 0.005, 0.048 | 0.102, 0.372 | 2.13, 1.59 |
+| 6 | 0.47 | 0.984, 0.950 | 0.977, 0.951 | 0.994, 0.951 | 0.010, 0.050 | 0.177, 0.371 | 1.51, 1.13 |
+| 12 | 0.85 | 0.979, 0.950 | 0.969, 0.951 | 0.992, 0.949 | 0.017, 0.049 | 0.257, 0.375 | 1.24, 0.93 |
+| 30 | 1.00 | 0.968, 0.949 | 0.964, 0.950 | 0.991, 0.949 | 0.030, 0.048 | 0.318, 0.374 | 1.11, 0.83 |
+
+Changed one at a time at 12 past experiments (effects all one way; three arms; sizes over a factor of 100; 500 or 200,000 past users; skewed spend; effects as large as their error, and four times), and at 100 past experiments, it held 0.964 to 0.984 for the usual change and left out 0 in 0.011 to 0.037 with no effect.
+
+**A wrong index.**
+
+| World | Past experiments | Held, usual change | Held, 25 times the users | Held, 2.5 times as large | Found the usual change |
 |---|---|---|---|---|---|
-| base, like the past | 0.263 at 4 past | 0.994 | 0.953 | 0.102 / 0.372 | 2.13 |
-| base, like the past | 0.850 at 12 past | 0.979 | 0.950 | 0.257 / 0.375 | 1.24 |
-| base, change ×25 | 0.850 at 12 past | 0.992 | 0.949 | 0.402 / 0.840 | 4.54 |
-| base, far change | 0.850 at 12 past | 0.969 | 0.951 | 0.607 / 0.701 | 1.35 |
-| fail both signs, far | 1.000 at 12 past | 0.906 | 0.324 | 0.840 / 0.897 | 1.16 |
-| fail direct, far | 1.000 at 30 past | 0.852 | 0.527 | 0.972 / 0.990 | 2.70 |
-| fail one way, far | 1.000 at 12 past | 0.958 | 0.268 | 0.974 / 0.982 | 1.08 |
-| fail mostly null, far (625 histories) | 0.950 at 12 past | 0.933 ± 0.010 | 0.739 | 0.588 / 0.791 | 1.11 |
-| fail level, change ×25 | 1.000 at 12 past | 0.994 | 0.056 | 0.955 / 0.995 | 3.20 |
+| Weights confounded, effects one way | 12 | 0.978, 0.710 | 0.988, 0.093 | 0.958, 0.268 | 0.867, 0.924 |
+| Weights confounded, effects one way | 30 | 0.970, 0.710 | 0.992, 0.093 | 0.953, 0.268 | 0.900, 0.924 |
+| Weights confounded, effects both ways | 12 | 0.976, 0.624 | 0.975, 0.157 | 0.906, 0.324 | 0.633, 0.751 |
+| Weights confounded, effects both ways | 30 | 0.967, 0.624 | 0.975, 0.157 | 0.855, 0.324 | 0.687, 0.751 |
+| Weights confounded, 7 of 10 past changes without effect | 12 | 0.980, 0.819 | 0.982, 0.687 | 0.940, 0.716 | 0.298, 0.392 |
+| Weights confounded, 7 of 10 past changes without effect | 30 | 0.967, 0.819 | 0.980, 0.684 | 0.922, 0.717 | 0.338, 0.395 |
+| Every change also acts outside the columns, by 0.10 on average | 12 | 0.963, 0.486 | 0.971, 0.115 | 0.893, 0.527 | 0.670, 0.933 |
+| Every change also acts outside the columns, by 0.10 on average | 30 | 0.956, 0.486 | 0.960, 0.115 | 0.852, 0.527 | 0.748, 0.933 |
+| The same, by 0 on average | 12 | 0.969, 0.653 | 0.970, 0.182 | 0.961, 0.667 | 0.503, 0.933 |
+| The same, by 0 on average | 30 | 0.962, 0.653 | 0.953, 0.182 | 0.960, 0.667 | 0.621, 0.933 |
+| Users 30% above the past users' level | 12 | 0.977, 0.764 | 0.994, 0.056 | 0.965, 0.279 | 0.899, 0.931 |
+| Users 30% above the past users' level | 30 | 0.969, 0.764 | 0.994, 0.056 | 0.967, 0.279 | 0.918, 0.931 |
 
-- The far cells fall below 95% in the failing worlds: 0.852 to 0.933 for fail both signs, fail direct and fail mostly null, and 0.953 to 0.958 for fail one way. Base far cells hold at 0.964 to 0.985.
-- By the size of the change, base like 4 holds at 0.995 under the usual size, 0.994 to twice it, and 0.891 above (46 histories).
-- The learned share differs from the slope-interval table above: S1 learns a slope in 26% of histories at 4 past experiments, and that table shows 50% at 4. These are different worlds.
-- The guide's figures come from a separate, smaller run of the same idea (`surrogate_checks.calibrated`, 2,000 histories per cell, seed 0), not from S1. Its cells are right and wrong indexes with usual and 2.5-times changes.
-<!-- PENDING: calibrated row at looks; histories of winners; skewed spend; sizes; three arms; 500 and 200,000 past users -->
+**Past experiments kept because the index rose**, where the outcome moved by 1, 0.5 or 0 times what the index says.
+
+| Outcome | Past experiments | Held, usual change | Held, 25 times the users | Found the usual change |
+|---|---|---|---|---|
+| 1 | 4 | 0.994, 0.955 | 0.996, 0.946 | 0.107, 0.386 |
+| 1 | 12 | 0.977, 0.954 | 0.996, 0.946 | 0.286, 0.385 |
+| 1 | 30 | 0.970, 0.954 | 0.994, 0.946 | 0.335, 0.385 |
+| 0.5 | 4 | 0.997, 0.839 | 0.997, 0.310 | 0.034, 0.386 |
+| 0.5 | 12 | 0.992, 0.840 | 0.994, 0.309 | 0.138, 0.385 |
+| 0.5 | 30 | 0.985, 0.840 | 0.995, 0.309 | 0.217, 0.385 |
+| 0 | 4 | 0.999, 0.614 | 0.998, 0.164 | 0.001, 0.386 |
+| 0 | 12 | 0.996, 0.615 | 0.995, 0.164 | 0.004, 0.385 |
+| 0 | 30 | 0.995, 0.615 | 0.993, 0.164 | 0.005, 0.385 |
+
+**A change unlike the checked ones**, after 12 past experiments.
+
+| The new change | Held |
+|---|---|
+| Moves the outcome and not the columns; the checked ones moved both, one way | 0.927, 0.491 |
+| Moves the columns the other way than all the checked ones | 0.759, 0.484 |
+| More buyers, and repeat revenue down by 10%, which no checked change had moved | 0.453, 0.421 |
+| Repeat revenue alone down by 10% | 0.429, 0.419 |
+
+**At weekly looks.** The largest share of experiments in which the true lift was outside the interval at any of 15 looks, out to three times the planned number, where 0.05 is promised; over 5,000 and 50,000 past users (one of them for the last two worlds) and plans of 16,000 and 100,000 users.
+
+| World | Past experiments | No effect | Usual change | 2.5 times as large |
+|---|---|---|---|---|
+| A right index | 4 | 0.001, 0.017 | 0.001, 0.014 | 0.010, 0.022 |
+| A right index | 12 | 0.002, 0.014 | 0.004, 0.013 | 0.009, 0.015 |
+| A right index | 30 | 0.005, 0.015 | 0.006, 0.014 | 0.009, 0.014 |
+| A right index | 100 | 0.010, 0.015 | 0.006, 0.014 | 0.009, 0.014 |
+| Weights confounded, effects one way | 4 | 0.001, 0.018 | 0.004, 0.827 | 0.017, 0.955 |
+| Weights confounded, effects one way | 12 | 0.004, 0.018 | 0.004, 0.827 | 0.016, 0.955 |
+| Weights confounded, effects one way | 30 | 0.007, 0.018 | 0.007, 0.827 | 0.021, 0.955 |
+| Weights confounded, effects one way | 100 | 0.011, 0.018 | 0.010, 0.827 | 0.023, 0.955 |
+| Every change also acts outside the columns, by 0 on average | 4 | 0.000, 0.015 | 0.011, 0.761 | 0.016, 0.919 |
+| Every change also acts outside the columns, by 0 on average | 12 | 0.000, 0.015 | 0.010, 0.761 | 0.010, 0.918 |
+| Every change also acts outside the columns, by 0 on average | 30 | 0.000, 0.015 | 0.008, 0.761 | 0.008, 0.918 |
+| Every change also acts outside the columns, by 0 on average | 100 | 0.000, 0.015 | 0.009, 0.761 | 0.007, 0.918 |
+| Weights confounded, effects both ways | 4 | 0.000, 0.013 | 0.003, 0.734 | 0.023, 0.884 |
+| Weights confounded, effects both ways | 12 | 0.002, 0.013 | 0.006, 0.735 | 0.050, 0.885 |
+| Weights confounded, effects both ways | 30 | 0.003, 0.013 | 0.008, 0.735 | 0.079, 0.885 |
+| Weights confounded, effects both ways | 100 | 0.004, 0.013 | 0.008, 0.735 | 0.118, 0.885 |
+| A right index, skewed spend | 4 | 0.000, 0.005 | 0.001, 0.013 | 0.007, 0.026 |
+| A right index, skewed spend | 12 | 0.000, 0.007 | 0.004, 0.012 | 0.016, 0.027 |
+
+What falls short of 0.95:
+
+- **Much larger changes under a wrong index.** Where one column has too much weight, the distance from the line grows with the change, and the interval takes it to be the same at every size. Of the changes 2.5 times the usual size it held 0.85 to 0.94 in three worlds of six, and fewer after more past experiments, since the interval narrows and the distance does not. At looks it missed them in up to 0.118 of experiments, where 0.05 is promised.
+- **Changes unlike the checked ones.** Nothing in the past experiments shows how they differ.
+
+Rows tested at a smaller level, as one of five secondaries (0.01) or of ten segments (0.005), missed at looks in at most 0.006 of experiments for a change of the usual size.
+
+The guide's table comes from `validation/studies/surrogate_checks.py`, which draws the effects and their errors and no users. It is run again with `python -m validation surrogate_checks`.
 
 ## References
 
