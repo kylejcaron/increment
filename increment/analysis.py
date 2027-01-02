@@ -1,6 +1,5 @@
 """The one entry: what was declared and the data go in, a result comes out, or first a summary."""
 
-from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Never, Unpack
 
@@ -120,25 +119,19 @@ def analyze(  # noqa: PLR0913
 
 
 def _of_findings(rows: Sequence[Row], notes: Sequence[Note]) -> list[Note]:
-    """The notes on long-term rows, as their findings leave them: a slope that gave one is not said
-    to give none, and a change beyond the checked ones is said once for its metric."""
+    """The notes of long-term metrics that need the finished rows: a slope that gave a finding is
+    not said to give none, and a change beyond the checked ones is said once."""
     found = {row.key.metric for row in rows if row.rejected}
     notes = [
         note for note in notes if note.code != "slope_cannot_settle" or note.metric not in found
     ]
-    beyond = defaultdict(list)
-    for row in rows:
-        if row.extra.get("beyond_checked"):
-            beyond[row.key.metric].append({"arm": row.key.arm, "segment": row.key.segment})
+    beyond = dict.fromkeys(row.key.metric for row in rows if row.extra.get("beyond_checked"))
     message = (
         "this change moved the index further than any checked one did in its direction, so the "
         "interval may be too narrow: check the index on experiments of this size, or wait for the "
         "outcome"
     )
-    return notes + [
-        Note("beyond_checked", message, metric, details={"rows": marked})
-        for metric, marked in beyond.items()
-    ]
+    return notes + [Note("beyond_checked", message, metric) for metric in beyond]
 
 
 def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:
