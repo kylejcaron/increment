@@ -305,10 +305,10 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        floor = 0.0 if name == WEIGHTS_DF else -math.inf
+        floor = 0.0 if name in (WEIGHTS_DF, SLOPE[2]) else -math.inf
         read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
-    for name in (*ERRORS.values(), *ALONE.values()):
+    for name in (*ERRORS.values(), *ALONE.values(), SLOPE[1]):
         if (least := min((one or 0.0 for one in columns.get(name, ())), default=0.0)) < 0.0:
             refuse("out_of_range", field=name, value=least, route=f"{name}=<errors of at least 0>")
     blank = {"metric": None, "arm": None}

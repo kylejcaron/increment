@@ -284,7 +284,10 @@ def test_the_row_says_whether_the_change_went_beyond_the_checked_ones(bare, made
 @both
 def test_a_change_is_beyond_the_checked_ones_only_by_more_than_its_own_error(bare, made, ask):
     (today,) = _once(bare, None if ask is _once else arrivals(2000)).rows
-    for errors, beyond in ((1, False), (3, True)):  # past the furthest arm, by errors of its own
+    for errors, beyond in (
+        (1.9, False),
+        (2.1, True),
+    ):  # past the furthest arm, by errors of its own
         furthest = math.log1p(today.lift) - errors * today.log_lift_se
         x = [furthest / max(X) * one for one in X]
         result = ask(_given(bare, made, x, [0.6 * one for one in x], sx=1e-3, sy=1.2e-3))
@@ -419,9 +422,12 @@ def test_a_slope_too_poorly_known_for_any_users_says_what_can_settle_it(
 def test_no_slope_is_said_to_give_nothing_beside_a_finding(bare, made):
     y = [0.6 * x + 2 * (0.008 if i % 3 else -0.012) for i, x in enumerate(X)]
     index = _given(bare, made, X, y)  # too poorly known for a change like the checked ones
-    result = _once(index, experiment(moved=3.0))  # and this one is far larger
+    far = experiment(moved=3.0)  # and this one is far larger
+    result = _once(index, far)
     assert result.rows[0].lift_lower > 0
     assert "slope_cannot_settle" not in {one.code for one in result.notes}
+    usual = experiment().filter(arm="t").with_columns(arm=pl.lit("u"))  # which has none
+    assert note(_once(index, pl.concat([far, usual])), "slope_cannot_settle")
 
 
 # A look's set of lifts is `exp(m) (1 +- h)`, so it leaves out 0 where `expm1(-m)` is beyond `h`.

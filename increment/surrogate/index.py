@@ -246,7 +246,7 @@ class Index(Printed):
         one_readout = boundary is not None and fit.settles(tail)
         if boundary is not None:
             asked = "no look of this plan, however many users arrive,"
-            way_out = "only more past experiments can"
+            way_out = "only more past experiments can, with one readout at the end"
         if one_readout:
             way_out = "one readout at the end, without sequential=, may"
         message = (

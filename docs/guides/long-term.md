@@ -154,7 +154,7 @@ of the call to launch ('higher'): precision 100%, recall 100%
 
 **With a slope**, the row already allows for how far off a new experiment may be and for a gap that grows with the effect. Two things are left to you:
 
-- **Whether the gap depends on the index.** The sentence under a verdict says so when it is more than chance. Then do not act on a change that moves some users far more than others: add a column that tells them apart (see `check.to_frame(of="tenths")`) and fit again.
+- **Whether the gap depends on the index.** The sentence under a verdict says so when it is more than chance; where the row has no finding, `print(check)` does. Then do not act on a change that moves some users far more than others: add a column that tells them apart (see `check.to_frame(of="tenths")`) and fit again.
 - **Whether this change is like the checked ones.**
 
 **Without a slope**, look at five things:
@@ -223,7 +223,7 @@ A calibrated row does not need the first three of the [four conditions](#the-fou
 - **The checked experiments were not picked for their results.** Check every experiment that waited long enough, launched or not.
 - **The users are like the past ones**, as before.
 
-You gain an interval that holds when the index is wrong, and you find fewer effects. In a simulation with 16,000 users in each experiment:
+You gain an interval that holds when the index is wrong, and you find fewer effects. In a simulation with 16,000 users in each experiment, counted where the past experiments taught a slope, as twelve mostly do and four seldom:
 
 | Index | New change | Past experiments | Interval held the truth | Interval held the truth, by the index alone | Found an effect | Found an effect, by the index alone |
 |---|---|---|---|---|---|---|
@@ -355,7 +355,7 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
 
-You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on, unless the note `slope_cannot_settle` is there. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
+You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on, unless the note `slope_cannot_settle` is there: no later look of this plan will show it, so read once at the end or wait for the outcome. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
 
 **With a slope, every look is calibrated**, by the slope that the check had learned before the first look. A slope known poorly can leave every look, or even one readout, without a finding for a change no larger than the checked ones; the note `slope_cannot_settle` then says what may still settle it.
 

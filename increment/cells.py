@@ -130,8 +130,9 @@ NOTES = {
     "not_checked": "no past experiment has checked the surrogate index behind a row",
     "slope_cannot_settle": "past experiments pin a surrogate index's slope down too poorly for more "
     "users to give a finding",
-    "beyond_checked": "a change moved a surrogate index further than any checked one did in its "
-    "direction, by more than its own error explains",
+    "beyond_checked": "a change moved the index further than any checked one did in its direction, "
+    "so the interval may be too narrow: check the index on experiments of this size, or wait for the "
+    "outcome",
     "differences_rest_on_slope": "segments of a calibrated long-term row differ only as far as the "
     "slope differs from 0, so its own test bounds their p-value",
     "checked": "past experiments have checked the surrogate index behind a row, with its gap "

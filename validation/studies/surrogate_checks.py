@@ -295,10 +295,14 @@ LIMITED = {
     runs=5000,
     figures={
         f"{name} {what}": Figure(
-            GUIDE, f"{name}: {what}", shown, near=row, also=LIMITED.get((name, what), ())
+            GUIDE,
+            f"{name}: {what}",
+            line[at],
+            near=" | ".join([row.removesuffix(" |"), *line[: at + 1]]),  # no other equal cell
+            also=LIMITED.get((name, what), ()),
         )
         for name, (row, *line) in PRINTED.items()
-        for what, shown in zip(ASKED, line, strict=True)
+        for at, what in enumerate(ASKED)
     },
 )
 def calibrated(runs: int, rng: np.random.Generator) -> dict[str, Measured]:
