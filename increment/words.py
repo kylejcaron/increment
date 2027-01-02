@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from increment import _units, cells, errors, sample_ratio
 from increment.errors import refuse
-from increment.tables import cell_text
 
 if TYPE_CHECKING:
     from increment.result import Result
@@ -125,8 +124,8 @@ _TABLE = {
     ("uncalibrated",): "a calibrated long-term row's effect without the past experiments, on the "
     "scale the row shows",
     ("uncalibrated_lower", "uncalibrated_upper"): "the ends of uncalibrated's interval",
-    ("beyond_checked",): "whether the change moved the index further than any past experiment did "
-    "in that direction",
+    ("beyond_checked",): "whether the change moved the index further than any checked one did in "
+    "its direction, by more than its own error explains",
     # Of a switchback
     ("units",): "how many units the comparison rests on",
     ("cycles",): "how many cycles these units ran, added up",
@@ -366,16 +365,6 @@ def on_prediction(result: "Result") -> list[str]:
             found.append(
                 f"{arm}{row.metric} stays {row.finding.replace('_', ' ')} unless the outcome's "
                 f"{what} is more than {way(gap, row.scale)} than the predicted one; {past}."
-            )
-        if calibrated:
-            point, low, high = (cell_text("effect", row.extra[name]) for name in cells.UNCALIBRATED)
-            found.append(
-                f"{arm}{row.metric} without the past experiments: {point} ({low} to {high})."
-            )
-        if row.extra.get("beyond_checked"):
-            found.append(
-                f"{arm}{row.metric}: this change moved the index further than any past experiment "
-                "did in that direction, so the slope is not shown to hold for it."
             )
     return found
 

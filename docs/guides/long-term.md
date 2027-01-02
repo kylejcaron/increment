@@ -149,15 +149,22 @@ of the call to launch ('higher'): precision 100%, recall 100%
 - **The level**: control's mean outcome over its mean index, less one.
 - **The shift**: how far the experiment's control users lie from the past users, all the index's columns together, in their standard deviations, less what chance alone gives; 0 where chance gives it all.
 - **The tenths** (`check.to_frame(of="tenths")`): users grouped by the index they ended at, 0 the lowest and 9 the highest, and compared where each arm has 50 users or more, so read “among users who ended at a low index”, not “for users who were low”. Gaps that cancel on average show here. A bent line does not, as both arms share it; it shows in the tenths `print(index)` lists.
-- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Kept because the index rose, the experiments teach a slope that is off; toward 1, for an index that `fit` made. `print(check)` shows it, and once the check is on the index the row is calibrated by it.
+- **The slope**: the outcome's lift against the index's over the past experiments, as `check.slope()` gives it, with its 0.95 interval and how far one experiment may lie from that line. It is learned from four experiments on, and not when one experiment alone carries it. Checking only the winners makes the index look better than it is. `print(check)` shows it, and once the check is on the index the row is calibrated by it.
 - **The calls**: each arm's own two-sided test of the outcome against the row's. Read agreement beside chance; a right index often falls short of 100%. With `better=`, precision is the share of the index's launches that the outcome shares, recall the share of the outcome's that the index finds. A wrong weight shows only in arms where the index moved.
 
-To judge a check, look at five things:
+What to do with a check depends on whether it learned a slope.
 
-1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says where no slope calibrates the row. If so, the past experiments do not secure it.
+**With a slope**, the row already allows for how far off a new experiment may be and for a gap that grows with the effect. Two things are left to you:
+
+- **Whether the gap depends on the index.** The sentence under a verdict says so when it is more than chance. Then do not act on a change that moves some users far more than others: add a column that tells them apart (see `check.to_frame(of="tenths")`) and fit again.
+- **Whether this change is like the checked ones.**
+
+**Without a slope**, look at five things:
+
+1. Whether a new experiment may be off by enough to flip the finding, as the sentence under a [verdict](#what-should-decide) says. If so, the past experiments do not secure it.
 2. The spread. Where experiments differ beyond chance, a new one can be off that much either way.
 3. The share of arms beyond their error. Far above 5% of many arms, the index is wrong for some changes.
-4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. See which users in `check.to_frame(of="tenths")`; add a column that tells them apart and fit again, or do not read such a change through the index.
+4. Whether the gap depends on the index. If tenths differ in clearly more experiments than chance gives, the average and the allowance hold only for users spread over the index as they were there. Add a column that tells them apart and fit again, or do not read such a change through the index.
 5. Whether the slope's interval leaves out 1. Then the gap grows with the size of the effect, and the allowance holds only for effects about as large as the checked ones.
 
 Without a role, compare the two yourself:
@@ -172,15 +179,15 @@ None if gap is None else round(gap, 4), [round(end, 4) for end in allowed]
 (-0.0033, [-0.0133, 0.0235])
 ```
 
-The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval: in a simulation it held a new experiment's gap in about 98 of 100 runs or more with four past experiments, and in 92 of 100 with thirty that differ by half their own error.
+The interval stays above zero unless the outcome's ratio is over 0.33% below the index's, and four experiments cannot rule out 1.3% below. `tipping_gap` is empty where the interval already holds zero. “No more than chance can explain” is a test; the allowance is wider, as few experiments cannot rule a spread out. It is not a 95% interval ([limitations](../limitations.md#surrogate-indexes)).
 
 One in four beyond chance proves little. If the check fails for one kind of change, do not read that kind through this index. Averages and spread start at three experiments, the allowance at four.
 
-To a manager: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue. Past experiments that waited came within that much of it." Do not say that the index was validated.
+To a manager, where a slope calibrates the row: "In past experiments the outcome rose about as much as we predicted. On that basis we expect about 5% more 180-day revenue, between 0.2% and 10%, if this change is like those in kind and size." For an index without past experiments: "If the change works through what we measured in two weeks, we predict this much more 180-day revenue." Do not say that the index was validated.
 
 ## Save it and add to the check
 
-Put the check on the index. Every row's note then says what it found, and where it learned a slope the row is [calibrated](#calibrated-on-past-experiments) by it.
+Put the check on the index. Every row's note then says what it rests on, and where it learned a slope the row is [calibrated](#calibrated-on-past-experiments) by it.
 
 ```python
 index = index.with_check(check)
@@ -191,7 +198,7 @@ result
 metric                    arm        control  treatment  effect  effect_lower  effect_upper  p_value  finding
 revenue_180d (predicted)  treatment  86.9728  91.1975    0.0486  -6.12e-07     0.0995        0.05     reported
 ...
-note: revenue_180d (predicted): calibrated on 4 past experiments, in which the outcome's lift was 1.04 times the index's (0.90 to 1.18); it holds only if this change is like theirs in size and kind, those experiments were not kept for their results, and these users are like the past ones; in 4 past experiments ...
+note: revenue_180d (predicted): calibrated on 4 past experiments, in which the outcome's lift was 1.04 times the index's (0.90 to 1.18); it holds only if this change is like theirs in kind and size, they were not picked for their results, and these users are like the past ones
 ```
 
 `index.save(path)` writes the index, `incr.load` reads it back, and a saved result keeps it. When another experiment has its 180 days, add it; `with_check` alone would replace the earlier check, which a loaded index holds in `index.check`.
@@ -220,7 +227,7 @@ A calibrated row does not need the first three of the [four conditions](#the-fou
 
 You gain an interval that holds when the index is wrong, and you find fewer effects. In a simulation with 16,000 users in each experiment:
 
-| Index | New change | Past experiments | Interval held the truth | Index alone | Found an effect | Index alone |
+| Index | New change | Past experiments | Interval held the truth | Interval held the truth, by the index alone | Found an effect | Found an effect, by the index alone |
 |---|---|---|---|---|---|---|
 | Right | usual size | 4 | 99% | 96% | 10% | 39% |
 | Right | usual size | 12 | 97% | 95% | 26% | 37% |
@@ -228,11 +235,11 @@ You gain an interval that holds when the index is wrong, and you find fewer effe
 | Wrong | 2.5 times as large | 12 | 90% | 31% | 84% | 90% |
 | Wrong | 2.5 times as large | 30 | 85% | 31% | 88% | 90% |
 
-**It falls short for changes much larger than the checked ones.** The last two rows should read 95%. The wrong index here gives one column too much weight, so a large change is off by more than the past ones were. More past experiments do not help: the interval only gets narrower. Under a verdict, one sentence names this limit, and another says when the change moved the index further than any checked one did. For such a change, check the index on experiments of that size, or wait for the outcome.
+**It falls short for changes much larger than the checked ones.** The last two rows should read 95%. The wrong index here gives one column too much weight, so a large change is off by more than the past ones were. More past experiments do not help: the interval only gets narrower. Under a verdict, a sentence names this limit. The note `beyond_checked` says when the change moved the index further than any checked one did, by more than its own error explains. For such a change, check the index on experiments of that size, or wait for the outcome.
 
-**It cannot help with a new kind of change.** In one simulation the change cut repeat revenue, which no checked change had touched. The calibrated interval held the truth in 45% of runs, the index alone in 42% ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row), with the other worlds).
+**It cannot help with a new kind of change.** In one simulation the change cut repeat revenue, which no checked change had touched: there the calibrated interval held the truth about as seldom as the index alone ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row), with the other worlds).
 
-Full detail keeps the row without the past experiments in `uncalibrated`, `uncalibrated_lower` and `uncalibrated_upper`. Read it where the checked experiments tell you nothing about this change; it rests on the four conditions again. Adding one experiment to a check can teach a first slope, and so change the next row.
+Full detail keeps the row without the past experiments in `uncalibrated`, `uncalibrated_lower` and `uncalibrated_upper`. These columns show how far the past experiments moved the row. They are no second answer: the index alone held the truth less often in every world we tried. Adding one experiment to a check can teach a first slope, and so change the next row.
 
 ## Check it on other users
 
@@ -300,15 +307,14 @@ bought_14d                treatment  0.1939   0.2235     0.1529  0.0728        0
 effects are lifts, relative to control
 decision: pass
 The verdict rests on a prediction of a long-term outcome, so it holds only under the conditions that the note on that metric's row states. Predicted: revenue_180d (predicted).
-revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.2% lower than the predicted one; the interval allows for how far past experiments were from the prediction, for a change of about their usual size; a larger one can be off by more, and so can any other: in 2 of 5 of them the gap depends on the index.
-revenue_180d (predicted) without the past experiments: 0.0467 (0.0033 to 0.0919).
+revenue_180d (predicted) stays better unless the outcome's treatment-to-control ratio is more than 0.2% lower than the predicted one; the interval allows for how far past experiments were from the prediction, for a change of about their usual size; a larger one can be off by more, and so can this one if the gap depends on the index, as it did in 2 of 5 of them.
 arm sizes: consistent with each unit drawn on its own at these shares
 ...
 ```
 
 `allocation` gives the planned shares; without it nothing can pass. A guardrail needs a margin: `margin_lift=0.05` passes only when the metric is shown to lose less than 5%. Too few users to tell is no pass. A second row from the same index, such as a predicted guardrail, needs `name=`. `bought_14d` only shows the form: guard something the index does not read, such as refunds.
 
-The sentence under the verdict is part of the answer: pass it on with the verdict. On a row without a slope it says whether the past experiments secure the finding; where they do not, treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. In a simulation one more user in 100 bought, but repeat revenue fell by 10%: a true loss of 1.2%. At one readout a predicted primary said `better` in about 27% of experiments of 16,000 users, and in 94% of 100,000. Where repeat revenue fell and nothing else moved, a true loss of 3.2%, a predicted guardrail with a 2% margin cleared at one readout in about 34% and 94%.
+The sentence under the verdict is part of the answer: pass it on with the verdict. On a row without a slope it says whether the past experiments secure the finding; where they do not, treat it as a lead, or wait. A prediction can be right about the columns and wrong about the outcome. Simulations in [limitations](../limitations.md#surrogate-indexes) show how often such a verdict was wrong.
 
 If you have no past experiments to check it on, let a short-term metric be the primary and put `incr.long_term(index)`, with no role, beside it.
 
@@ -351,13 +357,13 @@ arm sizes: consistent with each unit drawn on its own at these shares
 
 Each look takes the table of every user complete so far, those of earlier looks unchanged, with `previous=`. It takes no `metrics=` and no spec. Put the check on the index before the first look: the plan keeps that index, and a check you add later does not show in the looks. To use a refitted index, make one readout at the end. `missing="skip"` is not allowed at a look; `"zero"` is. Read from a warehouse log, a later look can be refused though no user changed: see the [limits](../limitations.md#looks-while-it-runs).
 
-You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
+You may stop at any look: the interval holds at every one. Without `role=` the row says `reported` and gives no verdict. With a role the look prints one that you may act on, with the same sentence about the prediction. Read the reason beside a `block`. `primary_inconclusive` or `guardrail_inconclusive` means not yet shown: go on, unless the note `slope_cannot_settle` is there. `primary_worse` or `guardrail_worse` means a loss is shown, for the long-term row a predicted one. `allocation_mismatch` means the arm sizes are off: find out why first.
 
-**With a slope, every look is calibrated**, by the slope that the check had learned before the first look. More users narrow the users' part of the error and not the past experiments', so a slope known poorly can leave every look, or even one readout, without a finding for a change no larger than the checked ones. The result then carries the note `slope_cannot_settle`, which at a look also says whether one readout at the end, without `sequential=`, can still settle it or only more past experiments can.
+**With a slope, every look is calibrated**, by the slope that the check had learned before the first look. A slope known poorly can leave every look, or even one readout, without a finding for a change no larger than the checked ones; the note `slope_cannot_settle` then says what may still settle it.
 
 **A look shows the lift.** If this experiment's users spend a fixed amount more or less than the past ones for reasons the columns do not see, the lift is off even where the difference is right. Nothing in this experiment can show that. The `level` of a [check](#check-the-index-on-past-experiments) shows whether it happened in past experiments. If it did, make one readout without `sequential=` at the end and read `diff` in full detail.
 
-In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). For a calibrated row it was at most 0.011 for a change of the usual size, whether the index was right or wrong. With a wrong index and a change 2.5 times as large it reached 0.050 after 12 past experiments and 0.079 after 30.
+In a simulation the true lift was outside the interval at any of 5 or 15 looks in at most 0.016 of runs, where 0.05 is promised ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#at-every-look)). A calibrated row kept its promise at looks for changes of the usual size, and falls short for much larger ones there too ([method note](https://github.com/kylejcaron/increment/blob/main/docs/development/methods/surrogate.md#the-calibrated-row)).
 
 ## Segments and targeting
 
@@ -398,7 +404,7 @@ The row compares users who were assigned at random, one by one. Not read yet:
 
 ## How well it does
 
-In a simulation where the true effect is known, the 95% interval of the lift at one readout held it this often (`±` one standard error).
+For a row that no slope calibrates: in a simulation where the true effect is known, the 95% interval of the lift at one readout held it this often (`±` one standard error).
 
 | World | Past users | Users per experiment | Lift covered |
 |---|---|---|---|

@@ -1,5 +1,6 @@
 """The one entry: what was declared and the data go in, a result comes out, or first a summary."""
 
+from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from typing import Never, Unpack
 
@@ -92,6 +93,7 @@ def analyze(  # noqa: PLR0913
         look = _units.require("sequential", "look")
         rows, notes, state, sizes = look(reading, spec, before, frozen, sizes)
     looks = spec.sequential is not None
+    notes = _of_findings(rows, notes)
     notes = [*notes, *notes_on(sizes, reading.arms, spec.exposed, looks=looks)]
     return Result(
         rows=tuple(result_row(row, reading.control) for row in rows),
@@ -115,6 +117,28 @@ def analyze(  # noqa: PLR0913
         unfilled=_units.find(_lead(spec), "unfilled") or (),
         look=state,
     )
+
+
+def _of_findings(rows: Sequence[Row], notes: Sequence[Note]) -> list[Note]:
+    """The notes on long-term rows, as their findings leave them: a slope that gave one is not said
+    to give none, and a change beyond the checked ones is said once for its metric."""
+    found = {row.key.metric for row in rows if row.rejected}
+    notes = [
+        note for note in notes if note.code != "slope_cannot_settle" or note.metric not in found
+    ]
+    beyond = defaultdict(list)
+    for row in rows:
+        if row.extra.get("beyond_checked"):
+            beyond[row.key.metric].append({"arm": row.key.arm, "segment": row.key.segment})
+    message = (
+        "this change moved the index further than any checked one did in its direction, so the "
+        "interval may be too narrow: check the index on experiments of this size, or wait for the "
+        "outcome"
+    )
+    return notes + [
+        Note("beyond_checked", message, metric, details={"rows": marked})
+        for metric, marked in beyond.items()
+    ]
 
 
 def _rows(reading: Reading, spec: Spec) -> tuple[list[Row], list[Note]]:

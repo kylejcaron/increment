@@ -9,10 +9,9 @@ import pytest
 from scipy import stats
 
 import increment as incr
-from increment import words
 from increment.numerics import narrowest_df
 from increment.surrogate.record import ArmGap
-from increment.surrogate.slope import held, learn
+from increment.surrogate.slope import Slope, held, learn
 from tests.surrogate_support import (
     ARMS,
     FIT,
@@ -282,6 +281,17 @@ def test_the_row_says_whether_the_change_went_beyond_the_checked_ones(bare, made
     assert _once(index).rows[0].beyond_checked is beyond  # today's lift is about 9%
 
 
+@both
+def test_a_change_is_beyond_the_checked_ones_only_by_more_than_its_own_error(bare, made, ask):
+    (today,) = _once(bare, None if ask is _once else arrivals(2000)).rows
+    for errors, beyond in ((1, False), (3, True)):  # past the furthest arm, by errors of its own
+        furthest = math.log1p(today.lift) - errors * today.log_lift_se
+        x = [furthest / max(X) * one for one in X]
+        result = ask(_given(bare, made, x, [0.6 * one for one in x], sx=1e-3, sy=1.2e-3))
+        assert result.rows[0].beyond_checked is beyond
+        assert ("beyond_checked" in {one.code for one in result.notes}) is beyond
+
+
 def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
@@ -356,7 +366,7 @@ def test_a_look_is_as_much_wider_as_the_historys_errors_make_it(bare, made, segm
         assert row.diff_upper - row.diff_lower == pytest.approx(want, rel=2e-3)
 
 
-def test_a_look_continued_keeps_the_slope_and_says_what_it_did(bare, made):
+def test_a_look_continued_keeps_the_slope(bare, made):
     index, table = _given(bare, made), arrivals(2000)
     metric = {"role": "primary", "better": "higher"}
     look, today = (
@@ -366,8 +376,6 @@ def test_a_look_continued_keeps_the_slope_and_says_what_it_did(bare, made):
     assert row.slope == index.check.slope().slope
     ends = was.lift, was.lift_lower, was.lift_upper
     assert (row.uncalibrated, row.uncalibrated_lower, row.uncalibrated_upper) == ends
-    _, without, _ = words.on_prediction(look)  # the last: it went beyond the checked ones
-    assert f"{row.uncalibrated:.4f}" in without
 
 
 @both
@@ -406,3 +414,26 @@ def test_a_slope_too_poorly_known_for_any_users_says_what_can_settle_it(
         assert (found and found.details["one_readout"]) is want
     within = _once(index, role="guardrail", better="higher", margin_lift=0.05)
     assert "slope_cannot_settle" not in {note.code for note in within.notes}  # no test against 0
+
+
+def test_no_slope_is_said_to_give_nothing_beside_a_finding(bare, made):
+    y = [0.6 * x + 2 * (0.008 if i % 3 else -0.012) for i, x in enumerate(X)]
+    index = _given(bare, made, X, y)  # too poorly known for a change like the checked ones
+    result = _once(index, experiment(moved=3.0))  # and this one is far larger
+    assert result.rows[0].lift_lower > 0
+    assert "slope_cannot_settle" not in {one.code for one in result.notes}
+
+
+# A look's set of lifts is `exp(m) (1 +- h)`, so it leaves out 0 where `expm1(-m)` is beyond `h`.
+@pytest.mark.parametrize("end", [0.05, -0.05], ids=["a gain", "a fall"])
+def test_a_look_can_give_a_finding_just_past_the_width_of_its_set(end):
+    se, spread, boundary, tail = 0.1, 0.01, 3.0, 0.025
+    error, df = _joined((abs(end) * se, 11), (spread, 5.0))
+    once = narrowest_half(0.0, math.inf, error, df, tail)
+    half = boundary / stats.norm.isf(tail) * once
+    needed = -math.log1p(-half) if end > 0 else math.log1p(half)
+    for times, shown in ((1.001, True), (0.999, False)):
+        b = times * needed / abs(end)
+        reach = min(0.0, end), max(0.0, end)
+        fit = Slope("lift", 12, 12, b, se, 0.0, 2 * b, spread, spread_df=5.0, reach=reach)
+        assert fit.settles(tail, boundary) is shown

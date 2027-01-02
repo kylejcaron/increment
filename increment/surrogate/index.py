@@ -212,9 +212,9 @@ class Index(Printed):
                 message = (
                     f"calibrated on {fit.experiments} past experiments, in which the outcome's "
                     f"{what} was {fit.slope:.2f} times the index's ({fit.lower:.2f} to "
-                    f"{fit.upper:.2f}); it holds only if this change is like theirs in size and "
-                    "kind, those experiments were not kept for their results, and these users are "
-                    f"like the past ones; {self.check.said()}"
+                    f"{fit.upper:.2f}); it holds only if this change is like theirs in kind and "
+                    "size, they were not picked for their results, and these users are like the "
+                    "past ones"
                 )
             else:
                 message = f"{conditions}; {self.check.said()}"
@@ -248,7 +248,7 @@ class Index(Printed):
             asked = "no look of this plan, however many users arrive,"
             way_out = "only more past experiments can"
         if one_readout:
-            way_out = "one readout at the end, without sequential=, can"
+            way_out = "one readout at the end, without sequential=, may"
         message = (
             f"for a change no larger than the checked ones, {asked} can give a finding, as past "
             f"experiments pin the slope down too poorly; {way_out}"
@@ -262,13 +262,16 @@ class Index(Printed):
         if check is not None:
             uneven, several = check.uneven()
             if bdtrc(uneven - 1, several, check.alpha) < check.alpha:  # more than chance
-                doubt = f"in {uneven} of {several} of them the gap depends on the index"
+                doubt = f"{uneven} of {several}"
         if calibrated:
             said = (
                 "the interval allows for how far past experiments were from the prediction, for a "
                 "change of about their usual size; a larger one can be off by more"
             )
-            return f"{said}, and so can any other: {doubt}" if doubt else said
+            if doubt:
+                said += ", and so can this one if the gap depends on the index, as it did in "
+                said += f"{doubt} of them"
+            return said
         lift = scale == "lift"
         count = 0 if check is None else check.pooled(scale).experiments
         if not count:
@@ -284,7 +287,7 @@ class Index(Printed):
         if ends[0] < gap if gap < 0 else ends[1] > gap:
             said = "that is enough to flip it"
         elif doubt:  # the range is of average gaps, which can cancel
-            said = f"but {doubt}, so it may be off by more"
+            said = f"but in {doubt} of them the gap depends on the index, so it may be off by more"
         elif several < pool.FEWEST:  # silence of the tenths is no reassurance
             said = (
                 "that would not flip it, but too few of them can show whether the gap depends on "

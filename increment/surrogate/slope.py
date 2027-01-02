@@ -100,16 +100,18 @@ class Slope(NamedTuple):
         return error, welch_df(part, self.experiments - 1, self.spread, self.spread_df)
 
     def settles(self, tail: float, boundary: float | None = None) -> bool:
-        """Whether users without end would show a change as large as the largest checked one, at one
-        readout or at a look, whose `boundary` is this many standard errors from the estimate."""
-        largest = max(-self.reach[0], self.reach[1])
-        error, df = self.added(largest)
-        half = critical(tail, narrowest_df(0.0, math.inf, error, df, tail)) * error
-        moved = abs(self.slope) * largest
-        if boundary is not None:  # a look tests the lift itself, not its logarithm
-            half *= boundary / critical(tail, None)
-            moved = math.expm1(moved) if self.scale == "lift" else moved
-        return moved > half
+        """Whether users without end would show a change as large as the furthest checked ones, at
+        one readout or at a look, whose `boundary` is this many standard errors from the estimate."""
+        wider = 1.0 if boundary is None else boundary / critical(tail, None)
+        for effect in self.reach:
+            error, df = self.added(effect)
+            half = wider * critical(tail, narrowest_df(0.0, math.inf, error, df, tail)) * error
+            moved = self.slope * effect
+            if boundary is not None and self.scale == "lift":
+                moved = math.expm1(-moved)  # a look's set is `exp(moved) (1 +- half)`
+            if abs(moved) > half:
+                return True
+        return False
 
     def applied(self, control: "Fraction", treatment: "Fraction", variance: Three) -> Applied:
         """The comparison of two means of the index moved by the slope, with the slope's error and
@@ -125,8 +127,8 @@ class Slope(NamedTuple):
             step, unit, p, q = b * e, 1.0, b, 1.0 - b
         history, history_df = self.added(e)
         columns = dict(zip(SLOPE, (b, self.se, self.experiments - 1), strict=True))
-        # Whether no checked arm moved the index as far in this direction.
-        columns["beyond_checked"] = not self.reach[0] <= e <= self.reach[1]
+        # Further than every checked arm of its direction by more than today's error explains.
+        columns["beyond_checked"] = not self.reach[0] - 2 * own <= e <= self.reach[1] + 2 * own
         gap, cross, base = carried(variance, p, q)
         variance = gap + (history * unit) ** 2, cross, base
         return Applied(step, p, q, variance, abs(b) * own, history, history_df, columns)

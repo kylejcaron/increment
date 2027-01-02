@@ -11,6 +11,7 @@ from scipy import stats
 
 import increment as incr
 from increment import words
+from increment.surrogate.index import Index
 from increment.surrogate.record import ExperimentGap, IndexCheck
 from tests.surrogate_support import (
     ARMS,
@@ -470,10 +471,14 @@ def test_the_sentence_says_what_past_experiments_can_and_cannot_rule_out(index, 
     assert says in _sentence(index(), table())
 
 
-def test_the_range_in_the_sentence_is_that_of_the_row_s_scale():
+def test_the_range_in_the_sentence_is_that_of_the_row_s_scale(monkeypatch):
+    monkeypatch.setattr(Index, "learned", lambda self: None)  # a row that no slope calibrates
     index = _checked_worlds(4, spoiled=1)  # four gaps of the lifts, five of the differences
-    for scale, what, count, unit in (("lift", "ratio", 4, "%"), ("diff", "difference", 5, "")):
-        said = index.past(scale, -0.001)
+    for metric, scale, what, count, unit in (
+        ({}, "lift", "ratio", 4, "%"),
+        ({"margin_diff": 0.1, "role": "guardrail"}, "diff", "difference", 5, ""),
+    ):
+        said = _sentence(index, experiment(), **metric)
         ends = (
             rf"what {count} past .* {what} lies between (\S+?){unit} (\w+) and (\S+?){unit} (\w+)"
         )

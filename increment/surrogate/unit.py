@@ -132,7 +132,8 @@ def cells(reading: Reading, metric: Metric, spec: Spec) -> list[Cell]:
         build = partial(_cell, *pair, covariate=covariate, index=index)
         found.append(_named(compare.apart(key, build), index, control))
     if found:
-        calibrated = any(cell.cut(Test(spec.alpha)).method == "calibrated_index" for cell in found)
+        rows = (cell.cut(Test(spec.alpha)) for cell in found)
+        calibrated = any(row.extra.get("slope") is not None for row in rows)
         notes, test = index.notes(metric.name, calibrated=calibrated), first_test(metric, spec)
         if calibrated and not test.null:
             # A family's or an arm's smaller level settles no more than the whole one.

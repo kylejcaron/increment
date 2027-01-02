@@ -14,7 +14,19 @@ from functools import partial
 
 import numpy as np
 
-from increment.cells import UPTAKE, Effect, Key, Needs, Note, Reading, Row, Schema, Test, note_on
+from increment.cells import (
+    UNCALIBRATED,
+    UPTAKE,
+    Effect,
+    Key,
+    Needs,
+    Note,
+    Reading,
+    Row,
+    Schema,
+    Test,
+    note_on,
+)
 from increment.columns import among
 from increment.errors import listed, one_of, refuse
 from increment.metrics import Metric, written
@@ -262,7 +274,7 @@ def look(
             used = [cell.today for cell in cells if cell.key.metric == metric.name]
             rests += metric.index.notes(metric.name, calibrated=any(used))
             test, spent = tests[metric.name], levels[metric.name]
-            if not test.null:
+            if any(used) and not test.null:
                 level = spent if test.use == "member" else test.level
                 square = Boundary.tuned(level, expected, expected).square(spent)
                 rests += metric.index.unsettled(metric.name, spent / 2.0, math.sqrt(square))
@@ -434,8 +446,8 @@ def _row(cell: _PlannedCell, test: Test) -> Row:
         extra |= cell.metric.index.extras(control)
     if cell.today is not None:
         today = getattr(_row(replace(cell, estimate=cell.today, today=None), test), scale)
-        extra |= cell.calibration | {"uncalibrated": today.point}
-        extra |= {"uncalibrated_lower": today.lower, "uncalibrated_upper": today.upper}
+        was = (today.point, today.lower, today.upper)
+        extra |= cell.calibration | dict(zip(UNCALIBRATED, was, strict=True))
     counted = cell.metric is None or cell.metric.kind == "conversion"
     return Row(
         key=cell.key,
