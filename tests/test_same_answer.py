@@ -227,6 +227,26 @@ def test_a_bandit_counts_the_units_a_trigger_picked(con):
 
 
 @pytest.mark.integration
+def test_several_arms_are_looked_at_alike_from_every_table(con):
+    thirds = SOUND.with_columns(arm=pl.Series(np.array(["c", "t", "u"])[np.arange(N) % 3]))
+    call = CALL | {
+        "metrics": [incr.mean("y", covariate="past")],
+        "design": incr.Randomized(allocation={"c": 1, "t": 1, "u": 1}, scheme="independent"),
+        "sequential": incr.Sequential(method="asymptotic", expected_units=107),
+    }
+    wanted = answered(lambda: thirds, call)
+    assert [arm for arm, _ in wanted] == ["t", "u"]
+    days = pl.concat(
+        thirds.with_columns(on=pl.lit(DAY + timedelta(days=day)), y=pl.col("y") * share)
+        for day, share in enumerate((0.75, 0.25, 0.0))  # the last day shows that both are over
+    ).with_columns(since=pl.lit(DAY))
+    by_day = call | {"date": "on", "metrics": [incr.mean("y", covariate="past", days=2)]}
+    stored, log = _stored(con, "thirds", thirds), _log(con, "none", thirds)
+    for data, given in ((stored, call), (log, call), (days, by_day)):
+        assert same(wanted, answered(lambda data=data: data, given))
+
+
+@pytest.mark.integration
 def test_saved_totals_of_a_warehouse_table_need_no_control_and_analyze_as_a_dataframe(con):
     named = {"arm": "arm", "unit": "user", "metrics": [incr.mean("y"), incr.conversion("hit")]}
     stored = _stored(con, "saved_totals", SOUND)

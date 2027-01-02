@@ -228,8 +228,8 @@ class Sequential:
 
     method: str  # "exact" or "asymptotic"
     expected_units: int | None = None
-    # asymptotic only: about how many units you expect in all, where the interval is narrowest.
-    # An analysis needs it; sizing finds it
+    # asymptotic only: about how many users you expect in control and one treatment arm together,
+    # where the interval is narrowest. An analysis needs it; sizing finds it
     baseline_rate: float | None = None  # exact only: control's rate you expect; it moves power only
     segments: Mapping[str, Sequence[Any]] | None = field(default=None, hash=False)
     # segment column -> its values, fixed before any outcome is read

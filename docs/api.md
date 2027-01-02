@@ -464,8 +464,8 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `allocation` | arm to planned share, control included | not declared, so arm sizes are not checked and nothing can `pass` |
 | `scheme` | how units were drawn, written only when it was not each on its own: `"blocked"`, `"fixed_counts"`, `"quota"` or `"adaptive"`, whose arm sizes no test here can check | `"independent"`: each unit drawn on its own, at shares that did not change |
 | `cluster` | the column of the groups that were assigned as a whole | units were assigned |
-| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions, with one treatment arm | required |
-| `expected_units` | about how many users you expect in all, all arms: where the interval is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
+| `method` | `"exact"` for conversions; `"asymptotic"` for means, ratios and conversions. Each treatment arm is compared with control | required |
+| `expected_units` | about how many users you expect in control and one treatment arm together: where the interval of each comparison is narrowest. `incr.sample_size(...)` finds it, and gives fewer for skewed values in unequal arms, where a look leaves some out | required to analyze with `"asymptotic"` |
 | `baseline_rate` | the control rate you expect; it changes power, not validity | for `"exact"` |
 | `segments` | the values of the `by=` column, fixed before the first look: `{"country": ["us", "eu"]}` | |
 | `looks` | how many looks you plan; read only when sizing | `14` |
@@ -486,6 +486,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `by=` | yes | yes | yes | yes | no | yes | yes |
 | `trend=` | yes | yes | yes | yes | no | yes | no |
 | `Randomized(cluster=)` | yes | yes | yes | yes | no | no | no |
+| `Randomized(cluster=)` with looks | no | no | no | no | no | no | no |
 | `Sequential(method="exact")` | no | no | yes | yes | no | no | no |
 | `Sequential(method="asymptotic")` | yes | yes | yes | yes | no | no | yes |
 | `Encouragement(...)` | yes | no | yes | no | no | no | no |
@@ -493,7 +494,7 @@ A unit is what was assigned to an arm: a user, a device, a store. Column names a
 | `Interleaved(...)` | yes | no | yes | no | no | no | no |
 | a switchback schedule | yes | yes | yes | no | no | no | no |
 
-Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=` or `trend=`, and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
+Some options exclude each other: `method="exact"` takes no covariate, prior or cluster; whole clusters take no covariate, `days=`, `trend=` or looks (read once, at an end fixed beforehand), and retention only from a warehouse; `trend=` takes no cap, and a covariate only from a warehouse.
 
 ## The words in a result
 

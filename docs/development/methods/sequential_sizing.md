@@ -128,7 +128,7 @@ So bisection finds the first size and the smallest lift, by the planning note's 
 | power | §4 at the arms given |
 | smallest lift | the first beyond the null with the power, on the tested side; upwards for a two-sided test |
 
-**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units of both arms that the last look compares (§2.4). These are all units analysed at the planned size, but for skewed values in unequal arms, where they are fewer: 220 of 940 for an exponential metric halved in a 10% canary. For the exact method it is as it was; for a conversion with `method="exact"` in an asymptotic plan, all units analysed.
+**What to declare** (`pc:4711-4715`): the spec's `Sequential` with `expected_units` = the units of control and one treatment arm that the last look compares (§2.4). These are all units analysed at the planned size, but for skewed values in unequal arms, where they are fewer: 220 of 940 for an exponential metric halved in a 10% canary. For the exact method it is as it was; for a conversion with `method="exact"` in an asymptotic plan, all units analysed.
 
 **How much more than one look.** Where all units are compared, the ratio of the sizes with and without looks depends on `α`, side, power and `K` alone. Largest number / average number, over the units of one test at the end, at equal shares and a small lift:
 
@@ -146,7 +146,7 @@ From 256 to 1,000 looks the size falls by another 1.2%, which is why 256 is the 
 
 ## 6. Refusals
 
-The spec's own rules (clusters, a prior, a quantile, several arms under the asymptotic method, several covariates, `margin_diff` under the exact method or with an encouragement, one-sided uptake) are the looks note §7 and come first, when the spec is made. Then the planning note's, then:
+The spec's own rules (clusters, a prior, a quantile, several covariates, `margin_diff` under the exact method or with an encouragement, one-sided uptake) are the looks note §7 and come first, when the spec is made. Then the planning note's, then:
 
 | Condition | Here | 0.1 | |
 |---|---|---|---|
