@@ -81,13 +81,13 @@ def pooled_mean(
     varies = variance >= ALIKE / total
     se = math.sqrt(variance if varies else 1.0 / total)
     share = 0.0 if shared is None else float((w / total) @ shared)
-    tail, own_df = alpha / 2.0, df if varies else None
-    if own_df is None or not share:
-        half = math.hypot(critical(tail, own_df) * se, critical(tail, shared_df) * share)
-    else:  # one reference for both parts
-        more_df = math.inf if shared_df is None else shared_df
-        joint = narrowest_df(se, own_df, share, more_df, tail)
-        half = critical(tail, joint) * math.hypot(se, share)
+    tail, more_df = alpha / 2.0, math.inf if shared_df is None else shared_df
+    # The groups' part keeps the t of its own few degrees of freedom, which one joint reference for
+    # both would trust too much; then the two are joined as if it were Normal.
+    own = critical(tail, df if varies else None) * se / critical(tail, None)
+    half = critical(tail, narrowest_df(own, math.inf, share, more_df, tail)) * math.hypot(
+        own, share
+    )
     return mean, mean - half, mean + half, varies
 
 

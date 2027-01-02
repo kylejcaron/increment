@@ -138,7 +138,7 @@ def test_a_lift_is_compared_as_a_ratio():
 
 @pytest.mark.parametrize("scale", ["lift", "diff"])
 def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
-    """Weighted as the mean is, with one reference for it and the error between the segments."""
+    """Weighted as the mean is, and joined with the error between the segments."""
     y, errors, shared = np.array([0.2, 0.5, 0.9]), [0.1, 0.3, 0.1], [0.3, 0.1, 0.0]
     given = {"lifts" if scale == "lift" else "diffs": np.expm1(y) if scale == "lift" else y}
     plain, row = (
@@ -148,8 +148,8 @@ def test_a_pooled_effect_holds_the_error_its_segments_share(scale):
     ends = np.array([[one.pooled_lower, one.pooled_upper] for one in (plain, row)])
     alone, half = np.ptp(np.log1p(ends) if scale == "lift" else ends, axis=1) / 2.0
     share = np.average(shared, weights=1.0 / (np.square(errors) + plain.spread**2))
-    own = alone / stats.t.isf(0.025, 2)
-    assert half == SAME(narrowest_half(own, 2, share, 9, 0.025), rel=1e-4)
+    own = alone / stats.norm.isf(0.025)  # which keeps the t of its two degrees of freedom
+    assert half == SAME(narrowest_half(own, math.inf, share, 9, 0.025), rel=1e-4)
 
 
 def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
@@ -161,10 +161,10 @@ def test_a_pooled_effect_of_few_past_users_takes_the_t_of_the_index():
     result = analyzed(users, metrics=[incr.long_term(index)])
     scored = analyzed(index.score(users), metrics=[incr.mean("later_index")])
     own, alone = (one.rows[0].diff_se for one in (result, scored))
-    shared = stats.t.isf(0.025, 30 - 1 - 1) * math.sqrt(own**2 - alone**2)
+    shared = math.sqrt(own**2 - alone**2)
     row, _ = asked(result)
-    half = math.hypot(stats.norm.isf(0.025) * alone / math.sqrt(3.0), shared)
-    assert row.pooled_upper - row.pooled == SAME(half)
+    half = narrowest_half(alone / math.sqrt(3.0), math.inf, shared, 30 - 1 - 1, 0.025)
+    assert row.pooled_upper - row.pooled == SAME(half, rel=1e-4)
 
 
 def test_a_well_known_shared_error_is_not_read_as_if_three_segments_had_told_it():

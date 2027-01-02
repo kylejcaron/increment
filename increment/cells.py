@@ -136,7 +136,8 @@ NOTES = {
     "interval",
     "weights_error_left_out": "the test for a difference, the spread and "
     "`incr.heterogeneity.contrast` leave out the error that a long-term metric's rows share; where "
-    "segments move different inputs they find differences too often",
+    "segments move different inputs, or each strays from the index in its own way, they find "
+    "differences too often",
     "shared_error_unknown": "how much of their error long-term rows share could not be read from "
     "the table, so where one index read them all, pooled and shrunken effects and a rollout's "
     "chances can be too sure; for the segments of one experiment, give the result or its "

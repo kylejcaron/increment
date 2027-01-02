@@ -485,7 +485,7 @@ def _small(
     left_out = any(_shared(row, scale) for row in members for scale in ALONE)
     if left_out:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    no_df = left_out and not any(WEIGHTS_DF in row.extra for row in members)
+    no_df = left_out and not any(WEIGHTS_DF in row.extra and row.df for row in members)
     if no_df or any(map(_unread, members)):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
