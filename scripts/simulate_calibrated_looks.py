@@ -33,7 +33,7 @@ import increment as incr
 from increment import sequential
 from increment.cells import Key, Test
 from increment.moments import Moments
-from increment.numerics import critical
+from increment.numerics import critical, narrowest_df
 from increment.sequential.boundary import Boundary
 from increment.surrogate import past
 from increment.surrogate.index import Index
@@ -256,21 +256,27 @@ def _memoized():
 
 
 def _look(spec, metric, test, pair):
-    """The package's own cell of two arms."""
-    return sequential._cell(spec, Key(metric.name, "t"), metric, test, pair, test.level)
+    """The package's own cell of two arms, calibrated as `look` does for a test read by itself."""
+    cell = sequential._cell(spec, Key(metric.name, "t"), metric, test, pair)
+    if cell.estimate is not None and cell.estimate.variance is not None:
+        sequential._calibrate(cell, test.spent())
+    return cell
+
+
+def _applied(fit, today):
+    return fit.applied(today.control, today.treatment, tuple(map(float, today.variance)))
 
 
 def _uncorrected(cell, fit):
     """The calibrated row with the history's part of the variance left out: the self-check."""
     today = cell.today
-    bare = fit._replace(se=0.0, spread=0.0)
-    done = bare.applied(today.control, today.treatment, today.variance, math.inf)
+    done = _applied(fit._replace(se=0.0, spread=0.0), today)
     found = replace(
         today,
-        treatment=Fraction(done.treatment),
+        treatment=today.control + Fraction(done.step),
         variance=tuple(map(Fraction, done.variance)),
     )
-    return sequential._compared(cell, found, cell.test)
+    return sequential._row(replace(cell, estimate=found, today=None), cell.test)
 
 
 def _missed(row, truth):
@@ -320,6 +326,9 @@ def _new(rng, law, planned):
         "far": (2.5 * m1, 2.5 * m2, dr),
         "loss": ((-8 * MARGIN - 1.5 * m2 - dr) / 2, m2, dr),
     }
+    usual = math.sqrt(
+        sum((b * b) * (m**2 + sd**2) for b, (m, sd) in zip((2, 1.5), law[:2], strict=True))
+    )
     found = {}
     for kind, eff in effects.items():
         eff = np.array([(0.0, 0.0, 0.0), eff])
@@ -333,7 +342,11 @@ def _new(rng, law, planned):
             means = np.broadcast_to(_mean(eff), (LOOKS, 2, 4))
             n, mean, scatter = _drawn(rng, law, step // 2, means)
         truth = float((2 * eff[1, 0] + 1.5 * eff[1, 1] + eff[1, 2]) / 8)
-        found[kind] = truth, _merged(n, mean, scatter)
+        size = None  # only where the world draws the change at random
+        if kind in ("like", "far"):
+            times = abs(2 * eff[1, 0] + 1.5 * eff[1, 1]) / usual
+            size = "under 1" if times < 1 else "1 to 2" if times <= 2 else "above 2"
+        found[kind] = truth, size, _merged(n, mean, scatter)
     return found
 
 
@@ -355,10 +368,11 @@ def _run(s, name, seed, h, out):
         for k, metric in metrics.items():
             for level in LEVELS:
                 settles = math.sqrt(Boundary.tuned(level, planned, planned).square(level))
+                notes = metric.index.notes("long", calibrated=True, tail=level / 2, settles=settles)
                 held = out.setdefault(f"S|{k}|{planned}|{level:g}", [0, 0])
-                held[0] += metric.index.unsettled("long", settles) is not None
+                held[0] += any(note.code == "slope_cannot_settle" for note in notes)
                 held[1] += 1
-        for kind, (truth, (n, mean, scatter)) in _new(rng, s.law, planned).items():
+        for kind, (truth, size, (n, mean, scatter)) in _new(rng, s.law, planned).items():
             pairs = [
                 tuple(_moments(columns, n[i, a], mean[i, a], scatter[i, a]) for a in (0, 1))
                 for i in range(LOOKS)
@@ -367,7 +381,8 @@ def _run(s, name, seed, h, out):
                 if kind == "loss":
                     _guard(spec, level, planned, pairs, bare, metrics, out)
                 else:
-                    _cover(spec, level, planned, kind, truth, pairs, bare, metrics, out)
+                    new = kind, truth, size
+                    _cover(spec, level, planned, new, pairs, bare, metrics, out)
 
 
 def _tally(out, key, firsts, horizons=(PLANNED, LOOKS)):
@@ -379,7 +394,8 @@ def _tally(out, key, firsts, horizons=(PLANNED, LOOKS)):
         held[i] += flag
 
 
-def _cover(spec, level, planned, kind, truth, pairs, bare, metrics, out):
+def _cover(spec, level, planned, new, pairs, bare, metrics, out):
+    kind, truth, size = new
     test = Test(level)
     cells = [_look(spec, bare, test, pair) for pair in pairs]
     today = [cell.row for cell in cells]
@@ -391,6 +407,9 @@ def _cover(spec, level, planned, kind, truth, pairs, bare, metrics, out):
         key = f"{k}|{kind}|{planned}|{level:g}"
         misses = [_first(_missed(row, truth) for row in one) for one in (rows, today, none)]
         _tally(out, f"C|{key}", misses)
+        if size is not None:  # by the change's size, and by what the row said at the last plan
+            beyond = bool(rows[PLANNED - 1].extra.get("beyond_checked"))
+            _tally(out, f"Z|{k}|{level:g}|{size}|{beyond}|{kind}|{planned}", misses[:1])
         if truth <= 0:
             better = [_first(r.direction == "higher" for r in one) for one in (rows, today)]
             _tally(out, f"B|{key}", better)
@@ -403,8 +422,9 @@ def _cover(spec, level, planned, kind, truth, pairs, bare, metrics, out):
         z = critical(level / 2.0, None)
         for cell in cals:
             if (t := cell.today) is not None:
-                done = fit.applied(t.control, t.treatment, t.variance, math.inf)
-                one = critical(level / 2.0, done.df) / z
+                done = _applied(fit, t)
+                df = narrowest_df(done.own, math.inf, done.history, done.history_df, level / 2.0)
+                one = critical(level / 2.0, df) / z
                 rho[:] = min(rho[0], one), max(rho[1], one)
 
 
@@ -570,8 +590,36 @@ def report(args, names):
                 + [f"{lo:.3f} to {hi:.3f}", f"{odd / of:.3f}"]
             )
         head = ["K", "new", "planned", "level", "runs", "decides by look 5", "today decides"]
-        head += ["median width / today's", "rho (over all new)", "look_cannot_settle"]
+        head += ["median width / today's", "rho (over all new)", "slope_cannot_settle"]
         _table("At the last planned look", head, lines)
+        _by_size(counts)
+
+
+def _by_size(counts):
+    """Misses by the new change's size, over the kinds and plans that draw it at random."""
+    pooled = {}
+    for key, value in counts.items():
+        if key.startswith("Z|"):
+            k, level, size, beyond, *_ = key.split("|")[1:]
+            _add(
+                pooled,
+                {
+                    (
+                        int(k),
+                        -float(level),
+                        ("under 1", "1 to 2", "above 2").index(size),
+                        size,
+                        beyond,
+                    ): value
+                },
+            )
+    lines = [
+        [k, -level, size, beyond, n, f"{c5 / n:.4f}", f"{c15 / n:.4f}"]
+        for (k, level, _, size, beyond), (n, c5, c15) in sorted(pooled.items())
+    ]
+    title = "Calibrated misses by the new change's size against the usual one (`like` and `far`)"
+    head = ["K", "level", "times the usual spread", "beyond_checked", "cases"]
+    _table(title, [*head, "looks 1-5", "looks 1-15"], lines)
 
 
 # --- Self test ------------------------------------------------------------------------------------
@@ -588,8 +636,10 @@ def _same(mine, theirs, what):
     _close(mine.lift.lower, theirs.lift_lower, (*what, "lower"))
     _close(mine.lift.upper, theirs.lift_upper, (*what, "upper"))
     assert mine.diff is None and theirs.diff is None, (what, "a row tested on the lift")
-    for name in ("slope", "uncalibrated", "uncalibrated_lower", "uncalibrated_upper"):
+    names = ("slope", "slope_se", "slope_df", "uncalibrated", "uncalibrated_lower")
+    for name in (*names, "uncalibrated_upper"):
         _close(mine.extra[name], getattr(theirs, name), (*what, name))
+    assert mine.extra["beyond_checked"] == theirs.beyond_checked, (what, "beyond_checked")
 
 
 def _against_analyze(rng, h, mode):
