@@ -368,8 +368,7 @@ def on_prediction(result: "Result") -> list[str]:
                 f"{what} is more than {way(gap, row.scale)} than the predicted one; {past}."
             )
         if calibrated:
-            names = ("uncalibrated", "uncalibrated_lower", "uncalibrated_upper")
-            point, low, high = (cell_text("effect", row.extra[name]) for name in names)
+            point, low, high = (cell_text("effect", row.extra[name]) for name in cells.UNCALIBRATED)
             found.append(
                 f"{arm}{row.metric} without the past experiments: {point} ({low} to {high})."
             )

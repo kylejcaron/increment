@@ -16,7 +16,7 @@ from narwhals.dependencies import is_ibis_table
 from scipy.special import bdtrc
 
 from increment import compare, pool
-from increment.cells import SLOPE, Note
+from increment.cells import SLOPE, UNCALIBRATED, Note
 from increment.columns import open_table, read_numbers
 from increment.design import label
 from increment.errors import InvalidData, check_choice, check_text, refuse
@@ -33,13 +33,7 @@ from increment.words import way
 
 HOLDS = "index"  # what a saved file says it holds
 # What a calibrated row says beside the core's columns; None on every other long-term row.
-CALIBRATED = (
-    *SLOPE,
-    "uncalibrated",
-    "uncalibrated_lower",
-    "uncalibrated_upper",
-    "beyond_checked",
-)
+CALIBRATED = (*SLOPE, *UNCALIBRATED, "beyond_checked")
 MISSING = ("refuse", "skip")  # no "zero": an outcome not yet seen is no zero
 TENTHS = 10
 RANK_SCALE = 10**9  # the index's rank key, in billionths of its largest size
