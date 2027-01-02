@@ -30,12 +30,19 @@ from increment.cells import (
     note_on,
 )
 from increment.closed_form import Effects, NoEffect, PlannedTest, Shift, SizedPlan
-from increment.compare import UNRELIABLE, log_ratio
+from increment.compare import UNRELIABLE, log_ratio, verdict
 from increment.errors import OutOfRange, refuse
 from increment.metrics import Metric, written
 from increment.numerics import ALIKE, critical, lift_interval
 from increment.pilot import Pilot, values_of
-from increment.planning import Plan, Request, arm_sizes, plan_for, refuse_effect
+from increment.planning import (
+    Plan,
+    Request,
+    arm_sizes,
+    check_side,
+    plan_for,
+    refuse_effect,
+)
 from increment.spec import Spec
 from increment.summary import Summary
 
@@ -48,7 +55,10 @@ LARGEST = 2**40  # analysed units per arm at which the search for a size ends (p
 
 def check(spec: Spec) -> None:
     """Refuse what no quantile's row can be given for (§7)."""
-    metric = next(metric for metric in spec.metrics if metric.kind == "quantile")
+    quantiles = [metric for metric in spec.metrics if metric.kind == "quantile"]
+    # A guard takes its side from its margin, so only one without asks the spec's alternative.
+    plain = next((metric for metric in quantiles if metric.margin_lift is None), None)
+    metric = plain or quantiles[0]
     left_out = f"without {written(metric)}"
     by_segment = "without by=, in one call per segment: data=<its rows>"
     by_day = "without trend=, in one call per day: data=<the rows up to it>"
@@ -62,7 +72,7 @@ def check(spec: Spec) -> None:
             "a quantile is read once, at the end",
         ),
     ]
-    if spec.alternative != "two-sided":
+    if spec.alternative != "two-sided" and plain is not None:
         reason = "a quantile's interval is two-sided"
         faults += [("alternative", spec.alternative, "alternative='two-sided'", reason)]
     if spec.design.kind != "randomized":
@@ -245,7 +255,7 @@ def _cell(key: Key, control: SortedValues | None, treatment: SortedValues | None
         control=control.point,
         treatment=treatment.point,
     )
-    # The p-value is of no level, so one search serves every cut.
+    # A p-value is of no level, so one search per side and null serves every cut.
     return Cell(key, partial(_row, known, control, treatment, cache(partial(_p_value, *both))))
 
 
@@ -253,16 +263,17 @@ def _row(
     known: Row,
     control: SortedValues,
     treatment: SortedValues,
-    p_value: Callable[[], float],
+    p_value: Callable[[str, float], float],
     test: Test,
 ) -> Row:
-    """The lift at a test's level: always two-sided and against no change, as `check` holds."""
-    z = critical(test.tail, None)
-    one, other = control.width(test.level), treatment.width(test.level)
+    """The lift at a test's level, against its null on its side."""
+    # Each end of the interval is a test at the tail, so one side reads it at twice its level.
+    level, z = 2.0 * test.tail, critical(test.tail, None)
+    one, other = control.width(level), treatment.width(level)
     if reason := one.reason or other.reason:
         needed = {}
         if reason == "too_few_for_quantile":
-            needed = {"least_units": fewest(control.q, test.level)}
+            needed = {"least_units": fewest(control.q, level)}
         return replace(known, reason=reason, extra=needed)
     se = math.hypot(other.half / z, one.half / z)
     if se >= UNRELIABLE:
@@ -272,43 +283,52 @@ def _row(
         lift, lower, upper = lift_interval(log, se, None, test.tail)
     except OutOfRange:  # one bad arm must not take the other metrics with it
         return replace(known, reason="not_representable")
-    direction = "higher" if lower > 0.0 else "lower" if upper < 0.0 else None
+    ends = test.shown(lower, upper)
+    rejected, direction = verdict((ends,), test.null, test.side)
     return replace(
         known,
-        lift=Effect(lift, se, None, lower, upper, 1.0 - test.spent()),
-        p_value=p_value(),
-        rejected=direction is not None,
+        lift=Effect(lift, se, None, *ends, test.confidence(*ends, test.spent())),
+        p_value=p_value(test.side, test.null),
+        rejected=rejected,
         direction=direction,
+        reason="one_sided" if test.opens else known.reason,
         extra={"classical_se": math.hypot(other.classical / z, one.classical / z)},
     )
 
 
-def _p_value(control: SortedValues, treatment: SortedValues) -> float:
-    """The smallest level at which the interval leaves out no change (§4.3).
+def _p_value(control: SortedValues, treatment: SortedValues, side: str, null: float) -> float:
+    """The smallest level of a test of the lift against `null` at which it is rejected (§4.3).
 
-    Halving the logarithm of the level ends at twice a binomial tail or just above it. So a
-    p-value that ties exactly with a family's cut is not selected.
+    One side takes half of the two-sided level, or the rest of it. Halving the logarithm of the
+    level ends at twice a binomial tail or just above it. So a p-value that ties exactly with a
+    family's cut is not selected.
     """
-    away = abs(log_ratio(Fraction(treatment.point) / Fraction(control.point)))
+    ratio = Fraction(treatment.point) / (Fraction(control.point) * (1 + Fraction(null)))
+    estimate = log_ratio(ratio)
 
     def left_out(level: float) -> bool:
-        return away > math.hypot(control.width(level).half, treatment.width(level).half)
+        half = math.hypot(control.width(level).half, treatment.width(level).half)
+        return abs(estimate) > half
 
-    if left_out(LEAST_P):
-        return LEAST_P
-    if not left_out(MOST_P):
-        return 1.0
     low, high, log_low, log_high = LEAST_P, MOST_P, math.log(LEAST_P), math.log(MOST_P)
-    for _ in range(60):
-        log_middle = (log_low + log_high) / 2.0
-        middle = math.exp(log_middle)
-        if not low < middle < high:
-            break
-        if left_out(middle):
-            high, log_high = middle, log_middle
-        else:
-            low, log_low = middle, log_middle
-    return high
+    if left_out(LEAST_P):
+        high = LEAST_P
+    elif not left_out(MOST_P):
+        high = 1.0
+    else:
+        for _ in range(60):
+            log_middle = (log_low + log_high) / 2.0
+            middle = math.exp(log_middle)
+            if not low < middle < high:
+                break
+            if left_out(middle):
+                high, log_high = middle, log_middle
+            else:
+                low, log_low = middle, log_middle
+    if side == "two-sided":
+        return high
+    tested = estimate > 0.0 if side == "greater" else estimate < 0.0
+    return high / 2.0 if tested else 1.0 - high / 2.0
 
 
 # Sizing (planning §3.4)
@@ -347,7 +367,7 @@ def baseline(data: object, metric: Metric, spec: Spec) -> QuantileBaseline:
 
 
 def solve(request: Request) -> Plan:
-    """The size, power or smallest effect of a two-sided test of a quantile."""
+    """The size, power or smallest effect of a test of a quantile."""
     pilot = _pilot(request)
     model = PlannedTest(
         average=pilot.sample.point,
@@ -356,6 +376,7 @@ def solve(request: Request) -> Plan:
         eligible=request.baseline.eligible,
         fewest=FEWEST,
         guarded=True,
+        rising=True,
         test=request.test,
         target=request.power or 0.8,
         share=request.share,
@@ -381,17 +402,17 @@ def _pilot(request: Request) -> "QuantileSpread":
         route = "baseline=incr.Baseline.from_data(<past units>, incr.quantile(...))"
         reason = "a quantile is sized from the values of past units, and this one keeps none"
         refuse("conflicting_option", field="baseline", value=given, route=route, reason=reason)
-    if test.side != "two-sided":
+    if test.side != "two-sided" and not test.null:
         route, reason = "alternative='two-sided'", "a quantile's interval is two-sided"
         refuse("unsupported", field="alternative", value=test.side, route=route, reason=reason)
     if request.diff is not None:
         route = "lift=<a fraction of control's quantile>"
         reason = "a quantile is compared by its lift"
         refuse("unsupported", field="diff", value=request.diff, route=route, reason=reason)
-    sample = SortedValues(given.values, given.q)
-    if reason := sample.width(test.level).reason:
+    sample, level = SortedValues(given.values, given.q), 2.0 * test.tail
+    if reason := sample.width(level).reason:
         _refuse_pilot(None if metric is None else metric.name, REASONS[reason])
-    return QuantileSpread(sample, test.level)
+    return QuantileSpread(sample, level)
 
 
 def _refuse_pilot(name: str | None, reason: str) -> NoReturn:
@@ -532,11 +553,8 @@ def _smallest(
     another answer: this one is that of 0.1.
     """
     lift, q, m = request.lift, pilot.sample.q, pilot.sample.n
-    if not lift:
-        route = "lift=<a number other than 0>"
-        reason = "the test asks whether the lift is away from 0"
-        refuse("conflicting_option", field="lift", value=lift, route=route, reason=reason)
     shift = model.shift(lift)
+    check_side(model.test, shift.distance, request.lift)
 
     @cache
     def arms(n: int) -> QuantileArms:
@@ -618,7 +636,9 @@ def _refuse_lift(
     else:
         reason = "no arms that can be counted find it"
         if pilot.tied:
-            reason = "the outcome is recorded too coarsely: more units do not help"
+            reason = "for values recorded this coarsely the plan cannot tell what size would do"
+            if request.test.null:  # a guard: its lift was not the user's to move
+                route = written(request.metric, "margin_lift=<a larger one>") + " in the spec"
     refuse(
         "out_of_range",
         field="lift",

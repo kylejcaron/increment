@@ -347,7 +347,7 @@ def unit_row(known: Row, log: Estimate | None, diff: Estimate, test: Test) -> Ro
     if not tested.se:
         # A covariate that explains the whole outcome leaves an error to the lift only.
         return replace(known, scale=scale, reason="zero_variance")
-    rejected, direction = _verdict(((shown.lower, shown.upper),), test.null, test.side)
+    rejected, direction = verdict(((shown.lower, shown.upper),), test.null, test.side)
     p = p_value((tested.point - null) / tested.se, tested.df, test.side)
     return replace(known, scale=scale, p_value=p, rejected=rejected, direction=direction)
 
@@ -363,7 +363,7 @@ def _effect(estimate: Estimate, spent: float) -> Effect:
     return Effect(*estimate, lower, upper, 1.0 - spent)
 
 
-def _verdict(pieces: tuple[Ends, ...], null: float, side: str) -> tuple[bool, str | None]:
+def verdict(pieces: tuple[Ends, ...], null: float, side: str) -> tuple[bool, str | None]:
     """Whether the null lies outside the interval or set, and the side of it the values lie on.
 
     A one-sided test extends the set without end toward its alternative.
@@ -456,7 +456,7 @@ def joint_row(
     row = replace(known, lift=lift, diff=_effect(diff, spent), reason=reason or known.reason)
     if pieces is None:
         return row
-    rejected, direction = _verdict(pieces, test.null, test.side)
+    rejected, direction = verdict(pieces, test.null, test.side)
     p = fieller_p_value(*joint, df, test.null, test.side)
     return replace(row, p_value=p, rejected=rejected, direction=direction)
 

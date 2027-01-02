@@ -340,6 +340,7 @@ def quantile(
     name: str | None = None,
     role: str | None = None,
     better: str | None = None,
+    margin_lift: float | None = None,
     missing: str = "refuse",
     prior: Kinded | None = None,
     description: str | None = None,
@@ -347,8 +348,8 @@ def quantile(
 ) -> Metric:
     """A quantile of a column over units, such as the 0.9 quantile of latency.
 
-    `role="primary"` and `better=` make it decide; it takes no margin, so it cannot be a guardrail:
-    see "Can we ship it?" on the API page.
+    `role=` and `better=` make it decide, and a guardrail takes the loss it accepts as
+    `margin_lift=`: see "Can we ship it?" on the API page.
     """
     return _metric(
         "quantile",
@@ -358,6 +359,7 @@ def quantile(
         name=name,
         role=role,
         better=better,
+        margin_lift=margin_lift,
         missing=missing,
         prior=prior,
         description=description,
@@ -464,7 +466,7 @@ def _metric(
         for which, column in zip(own, columns, strict=True):
             check_text(which, column)
     for option, value in others.items():
-        _refuse_option(made_by, columns[0], option, value)
+        _refuse_option(made_by, columns[0], option, value, options.get("role"))
     if covariate is None or isinstance(covariate, str):
         covariate = () if covariate is None else (covariate,)
     elif isinstance(covariate, list | tuple) and covariate:
@@ -602,8 +604,12 @@ def _check_kind(metric: Metric) -> dict[str, object]:
         route = "prior=<a prior of incr.bayes> or without prior="
         refuse("invalid_option", field="prior", value=metric.prior, route=route)
     if metric.kind == "quantile":
-        if metric.role == "guardrail":
-            _refuse_option("quantile", metric.outcome, "role", metric.role)
+        if metric.margin_lift is not None and metric.role != "guardrail":
+            side = "" if metric.better else ", better=<one of 'higher', 'lower'>"
+            route = f"role='guardrail'{side} or without margin_lift="
+            reason = "a percentile is tested against a margin only as a guardrail"
+            value = metric.margin_lift
+            refuse("unsupported", field="margin_lift", value=value, route=route, reason=reason)
         return {"q": check_fraction("q", metric.q, 0.9)}
     if metric.kind == "custom" and not callable(metric.fn):
         route = "fn=<a function of your own>"
@@ -630,10 +636,11 @@ def _check_role(metric: Metric) -> dict[str, object]:
         if getattr(metric, name) is not None
     }
     guards = metric.role == "guardrail"
+    in_units = metric.kind != "quantile"
     if guards and not margins:
         side = "" if metric.better else ", better=<one of 'higher', 'lower'>"
         route = f"margin_lift=<a fraction of control's value>{side}"
-        route += f" or margin_diff=<a loss in its units>{side}"
+        route += f" or margin_diff=<a loss in its units>{side}" if in_units else ""
         reason = "a guardrail needs the loss you accept"
         refuse("missing_option", field="margin_lift", value=None, route=route, reason=reason)
     if metric.better is None and margins:
@@ -645,7 +652,7 @@ def _check_role(metric: Metric) -> dict[str, object]:
         conflict("margin_lift", metric.margin_lift, "without margin_lift= or without margin_diff=")
     if metric.better == "higher" and (metric.margin_lift or 0.0) >= 1.0:
         route = "margin_lift=<a number below 1>"
-        route += " or margin_diff=<a loss in its units> without margin_lift="
+        route += " or margin_diff=<a loss in its units> without margin_lift=" if in_units else ""
         reason = "a loss of all of control's value or more cannot be tested as a lift"
         value = metric.margin_lift
         refuse("out_of_range", field="margin_lift", value=value, route=route, reason=reason)
@@ -671,7 +678,9 @@ def conflict(field: str, value: object, route: str, reason: str | None = None) -
     refuse("conflicting_option", field=field, value=value, route=route, reason=reason)
 
 
-def _refuse_option(made_by: str, column: object, option: str, value: object) -> NoReturn:
+def _refuse_option(
+    made_by: str, column: object, option: str, value: object, role: object
+) -> NoReturn:
     """Refuse an option its function does not take: one of another kind, or no option at all."""
     allowed = tuple(signature(KINDS[made_by]).parameters)[:-1]
     if option not in {one.name for one in fields(Metric)} | {"covariate"}:
@@ -685,13 +694,10 @@ def _refuse_option(made_by: str, column: object, option: str, value: object) -> 
             "invalid_option", field=option, value=value, allowed=allowed, route=route, reason=reason
         )
     route, reason = f"without {option}=", f"incr.{made_by} does not take it"
-    if made_by == "quantile" and option in ("role", *_MARGINS):
-        reason = "a quantile has no test against a margin; count the units over a limit instead"
-        limit = f"<a 0/1 column: {column} over your limit>"
-        route = (
-            f"incr.conversion('{limit}', role='guardrail', better='lower', margin_diff=<a loss>)"
-        )
-        route += " or without role=" + ("" if option == "role" else f" and {option}=")
+    if made_by == "quantile" and option == "margin_diff":
+        reason = "a percentile is compared by its lift, so its margin is a share of it"
+        if role == "guardrail":
+            route = f"margin_lift=<the loss as a share of the percentile> {route}"
     elif made_by == "quantile" and option == "days":
         reason = (
             "a percentile over a window of days is not built yet; instead, give data= the rows of "

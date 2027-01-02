@@ -2149,6 +2149,39 @@ def test_a_quantile_with_a_covariate_is_refused_when_the_files_are_read(key, tmp
     assert caught.value.code == "invalid_definition"
 
 
+def test_a_quantile_guardrail_of_a_file_is_the_one_made_in_python(tmp_path, con, logs):
+    median = "  - {name: med, type: quantile, quantile: 0.5, entity: user, fact: paid,\n     "
+    median += "aggregation: sum, window_days: 4, preferred_direction: decrease}\n"
+    text = FILES.replace("experiments:", f"{median}experiments:")
+    text = text.replace("{metric: per_visit, margin: 0.2}", "{metric: med, margin: 0.05}")
+    held = incr.warehouse.load(written(tmp_path, text), con)
+    (mine,) = (one for one in held.spec("checkout").metrics if one.name == "med")
+    paid = measure.Events(logs[1].table.filter(_.kind == "paid"), time="ts")
+    by_hand = exposures(
+        logs,
+        {"med": measure.total(paid, days=4, **AMOUNT)},
+        utc_offset=-5.5,
+        observed_through="latest_event",
+        observation_end=SEEN,
+    )
+    guard = incr.quantile("med", 0.5, role="guardrail", better="lower", margin_lift=0.05)
+    given = {"control": "a", "alpha": 0.1}
+    found = incr.analyze(held.exposures("checkout"), metrics=[mine], **given)
+    expected = incr.analyze(by_hand, metrics=[guard], **given)
+    assert found.rows[0].reason is None
+    assert_same(found, expected, but=("events_skipped",))
+
+
+def test_a_file_refuses_a_quantiles_margin_outside_guardrails(tmp_path, con):
+    median = "  - {name: med, type: quantile, quantile: 0.5, entity: user, fact: paid,\n     "
+    median += "aggregation: sum, window_days: 4, preferred_direction: decrease}\n"
+    text = FILES.replace("experiments:", f"{median}experiments:")
+    asked = text.replace("[bought, back]", "[bought, {metric: med, margin: 0.05}]")
+    with pytest.raises(IncrementError, match="guardrails") as caught:
+        incr.warehouse.load(written(tmp_path, asked))
+    assert caught.value.code == "invalid_definition"
+
+
 def test_the_clock_and_the_days_of_an_experiment_come_before_those_of_the_files(tmp_path, con):
     text = FILES.replace("unit: user\n    start: 2025-03-03", "unit: user\n    day_boundary: UTC+02:00\n"
                          "    start: 2025-03-02T22:00:00+00:00")  # fmt: skip

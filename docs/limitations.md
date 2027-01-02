@@ -58,9 +58,10 @@ Conversions with few events are tested exactly, so the verdict keeps its promise
 
 ### Percentiles
 
-- One value for each user, one look, at the end. No segments, no days, no covariate, no guardrail.
+- One value for each user, one look, at the end. No segments, no days, no covariate.
 - The 0.9 quantile needs 36 users in each arm at `alpha=0.05`. Values that many users share make the interval much wider.
 - With 500 against 4,500 users at the 0.95 quantile the 5% false alarms fell unevenly: 3.6% on one side, 1.6% on the other.
+- As a guardrail its margin is a share of the percentile (`margin_lift=`), never in its units. Where the arms differ much in size it errs a little more often than 5%: at its margin, with 500 treated against 49,500 in control it passed in 6.3% of experiments, and with 500 in control against 4,500 treated it read `worse` in 6.1%; for `better="higher"` the two turn round.
 
 ### Segments
 

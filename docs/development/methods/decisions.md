@@ -307,7 +307,7 @@ Switchback (`dec:619-741`), all C `source.frame.switchback.plan`: a `q` other th
 | an exploratory name declared already, unknown, or a total | wrong | I `facade.analysis_config.exploratory_metric_unavailable` | V |
 | BH on an as-of view by segment | unsup. | U `facade.analysis.bh_segmented_asof` | V |
 | observational: segments; day views | unsup. | U `readout.view.observational`; U `facade.analysis.observational_day_axis` | V |
-| a one-sided test of a quantile, so every quantile guardrail | unsup. | U `readout.metric.quantile_alternative` | V |
+| a one-sided test of a quantile; a guardrail on one takes `margin_lift=` | unsup. | U `readout.metric.quantile_alternative` | V |
 | no treatment arm has units | bad | I `readout.arms.no_treatment` | H |
 | a divided level is 0 | range | I `allocation.alpha.underflow` | V |
 | `alpha` undivided at 5e-324 (ref 8) | range | I `estimation.encouragement.alpha_eff_too` | V |

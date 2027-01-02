@@ -115,6 +115,12 @@ The smallest level at which the interval excludes no effect; it never depends on
 
 Arms by label as text, within an arm the methods in declared order, failed cells after the rows of a low-level call (`q:757-802`, `q:837`); decisions §4.4 orders a readout.
 
+### 4.6 A guardrail (0.2)
+
+The test is the plan's for any guardrail: one side at `α`, against the margin `m` on the lift, or `-m` where higher is better. Ranks, widths and `least_units` are read at `2α`, with `z = Z(α)`, so that each end of the interval is a test at `α`. It is rejected by the end on the tested side, and `worse` comes from testing the other side. The p-value is that of §4.3 for `L - log(1 + m)` in place of `L`: half of it where the estimate lies on the tested side of the margin, and one less that half where it does not. A margin is taken only on a guardrail and only on the lift.
+
+**Limits**, simulated with the truth at the margin (`validation/studies/percentiles.py`; log-normal, 0.95 quantile, `α = 0.05`): equal arms are at or below `α`, and well below it for values many units share or 200 an arm, as ranks are whole numbers and ties widen. Unequal arms err above it, by up to about 2 points. A plan (planning §3.4) of tied values cannot be trusted: whole numbers planned at 0.79 passed in 0.89 of experiments, and whole milliseconds with 2,310 an arm, planned at 0.80, passed in 0.72.
+
 ## 5. State between calls
 
 None of its own. A row is saved like a mean's. A pilot's values are kept in the baseline (planning §5). A checkpoint of a sequential experiment lists an unmodelled quantile in its catalog and never estimates it (ran: `directed.checkpoint_on_every_path`, `state.checkpoint.mixed_catalog`).
@@ -174,7 +180,7 @@ In this order for `MetricSpec` (`ms:183-246`); the checks of a plain metric come
 | 3 | `conversion_inference.finite_sample.metric_type` | I | a decision method asking for the exact test | `metric, metric_type` |
 | 4 | `readout.metric.quantile_breakout` | C | rows by segment (`rref:130-138`); `evidence.breakout_unavailable` from moments, `breakout.quantile` for `asof` by segment on definitions (`bre:360-375`) | `metric` |
 | 5 | `readout.metric.quantile_grain` | C | by day (`src:376-387`); a panel's `asof`: `frame.asof.quantile_unsupported` (`fm:55-58`, `fm:1303-1304`); a summary or moments: `evidence.grain_unavailable` | `grain, metric` |
-| 6 | `readout.metric.quantile_alternative` | U | one-sided, or any shifted null: a guardrail, a margin, `null_abs=0` too (`rref:139-148`) | `metric` |
+| 6 | `readout.metric.quantile_alternative` | U | one-sided, or any shifted null: a guardrail, a margin, `null_abs=0` too (`rref:139-148`); 0.2 refuses one side only for a quantile without a margin, and tests a guardrail against its `margin_lift=` (§4.6) | `metric` |
 | 7 | `readout.observational.quantile` | U | an observational design (`run:879-884`, `rref:240-246`) | `metric` |
 | 8 | `arm.metric.quantile_cluster` | C | a cluster, on definitions and artifacts (`req:206-226`, `ac:610-627`) | `cluster, metric, metric_type` |
 | 9 | `arm.metric.quantile_cuped` | U | CUPED asked for at `run` (`q:646-653`) | `metric` |
@@ -267,4 +273,4 @@ As a plain lift row (plain §13), except:
 | `tpow:98`, `tpow:120` (slow); `tpow:140` smoke | the planned power against the share of simulated experiments that detect |
 | `tcore:5735` | planning and readout give the same error at the pilot's own size |
 
-Nothing in 0.1 checks the two-arm error rate on continuous data, for extreme quantiles, or for arms of unequal size. A test in 0.2 should: simulate both arms from one log-normal at n just above `n_min`, at 0.5 and 0.99, and with 1:9 arms.
+Nothing in 0.1 checks the two-arm error rate on continuous data, for extreme quantiles, or for arms of unequal size. A test in 0.2 should: simulate both arms from one log-normal at n just above `n_min`, at 0.5 and 0.99, and with 1:9 arms. §4.6 does, for a guardrail.

@@ -163,9 +163,7 @@ EXAMPLES = {
             no_error=SET,
         ),
     },
-    "quantile": {
-        "median": Example(incr.quantile("y", 0.5, name="median"), sides=(), no_error=NO_DIFF)
-    },
+    "quantile": {"median": Example(incr.quantile("y", 0.5, name="median"), no_error=NO_DIFF)},
 }
 CASES = [(word, name) for word, examples in EXAMPLES.items() for name in examples]
 

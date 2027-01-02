@@ -154,7 +154,7 @@ REFUSALS = [
     ("unsupported", "covariate", "x", quantile, {"column": "y", "q": 0.9, "covariate": "x"}),
     ("unsupported", "margin_diff", 0.01, quantile, {"column": "y", "q": 0.9, **GUARD}),
     ("unsupported", "days", 7, quantile, {"column": "y", "q": 0.9, "days": 7}),
-    ("unsupported", "role", "guardrail", quantile, {"column": "y", "q": 0.9, "role": "guardrail"}),
+    ("unsupported", "margin_lift", 0.05, quantile, {"column": "y", "q": 0.9, "margin_lift": 0.05}),
     ("unsupported", "cap", 5, ratio, {"numerator": "y", "denominator": "w", "cap": 5}),
     ("unsupported", "role", "primary", custom, {"column": "y", "fn": max, "role": "primary"}),
     (
