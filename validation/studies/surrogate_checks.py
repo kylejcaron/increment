@@ -286,10 +286,19 @@ PRINTED = {  # as the guide's table prints them, in the order of `ASKED`
 }
 
 
+FINDS, SHORT = (LIMITS, "A calibrated row of few"), (LIMITS, "much larger than the checked ones. ")
+LIMITED = {
+    **{(name, what): (FINDS,) for name in ("right 4", "right 12") for what in ASKED[2:]},
+    **{(name, "holds"): (SHORT,) for name in ("far 12", "far 30")},
+}
+
+
 @study(
     runs=5000,
     figures={
-        f"{name} {what}": Figure(GUIDE, f"{name}: {what}", shown, near=row)
+        f"{name} {what}": Figure(
+            GUIDE, f"{name}: {what}", shown, near=row, also=LIMITED.get((name, what), ())
+        )
         for name, (row, *line) in PRINTED.items()
         for what, shown in zip(ASKED, line, strict=True)
     },

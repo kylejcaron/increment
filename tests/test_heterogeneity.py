@@ -42,7 +42,6 @@ def by_segment(
             arm="t",
             **{scale: point, error_of: math.hypot(error, shared[i] if shared else 0.0)},
             **{name: held[i] for name, held in (row or {}).items()},
-            df=9 if shared else None,
             extra={f"users_{error_of}": error, "weights_df": 9} if shared else {},
         )
         for i, (point, error) in enumerate(zip(points, errors, strict=True))

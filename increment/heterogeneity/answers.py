@@ -284,8 +284,6 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
         for name in (*WORDS, *ENDS, *ERRORS.values(), *shared, *LEVELS, *COUNTS)
         if name in frame.columns
     ]
-    if "df" in frame.columns and {*ALONE.values()} & {*held}:  # no other row is read by it
-        held.append("df")
     if "lift_se" in frame.columns and "log_lift_se" not in held:
         reason = "the error of log(1 + lift) is needed, and lift_se may be that of the lift itself"
         route = "a column log_lift_se: the error of the lift divided by 1 + lift"
@@ -301,7 +299,7 @@ def _from_table(frame: nw.DataFrame) -> _Declared:
     columns = {}
     for name in held:
         cells = zip(frame[name].to_list(), missing(frame[name]), strict=True)
-        floor = 0.0 if name in (WEIGHTS_DF, "df") else -math.inf
+        floor = 0.0 if name == WEIGHTS_DF else -math.inf
         read = label if name in WORDS else partial(check_number, name, above=floor)
         columns[name] = [None if gone else read(value) for value, gone in cells]
     for name in (*ERRORS.values(), *ALONE.values()):
@@ -485,7 +483,7 @@ def _small(
     left_out = any(_shared(row, scale) for row in members for scale in ALONE)
     if left_out:
         notes.append(Note("weights_error_left_out", NOTES["weights_error_left_out"], key[0]))
-    no_df = left_out and not any(WEIGHTS_DF in row.extra and row.df for row in members)
+    no_df = left_out and not any(WEIGHTS_DF in row.extra for row in members)
     if no_df or any(map(_unread, members)):
         notes.append(Note("shared_error_unknown", NOTES["shared_error_unknown"], key[0], key[2]))
     return [note for note in notes if note.code != omit]
@@ -607,7 +605,7 @@ def _shared_df(group: _Siblings) -> float | None:
 
 def _widened(group: _Siblings, tail: float) -> np.ndarray:
     """The shared errors for a Normal reference, which alone is too sure at few degrees of freedom."""
-    wider = [critical(tail, row.df) for row in group.used]
+    wider = [critical(tail, row.extra.get(WEIGHTS_DF)) for row in group.used]
     return group.shared * wider / critical(tail, None)
 
 

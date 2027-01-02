@@ -283,9 +283,9 @@ def test_each_segment_is_shrunk_by_its_own_degrees_of_freedom(bare, made):
     index = _given(bare, made, X[:5], OFF[:5])
     frame = _once(index, given=ARMS | {"by": "place"}).to_frame(detail="full")
     # The same errors widened beforehand, and no degrees of freedom: nothing left to widen by.
-    wider = stats.t.isf(0.025, frame["df"].to_numpy()) / stats.norm.isf(0.025)
+    wider = stats.t.isf(0.025, frame["weights_df"].to_numpy()) / stats.norm.isf(0.025)
     assert wider[0] != wider[1]
-    widened = frame.drop("df").with_columns(
+    widened = frame.drop("weights_df").with_columns(
         (pl.col(users) ** 2 + (pl.col(se) ** 2 - pl.col(users) ** 2) * wider**2).sqrt().alias(se)
         for se, users in (("diff_se", "users_diff_se"), ("log_lift_se", "users_log_lift_se"))
     )
