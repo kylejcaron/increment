@@ -178,7 +178,12 @@ def had_by_all(rows: Iterable[Row], sizes: SampleRatio, spec: "Spec") -> list[No
     asked = {metric.name for metric in spec.metrics if metric.kind == "conversion"}
     for row in rows if sizes.picked is not None else ():
         units = row.n_control, row.n_treatment
-        if row.key.metric in asked and None not in units and 0 not in units:
+        if (
+            row.key.metric in asked
+            and row.key.estimand != "late"
+            and None not in units
+            and 0 not in units
+        ):
             every = row.successes == units or row.control == row.treatment == 1.0
             found[row.key.metric] = every and found.get(row.key.metric, True)
     code = "own_event_counts"
