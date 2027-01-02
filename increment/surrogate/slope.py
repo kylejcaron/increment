@@ -48,7 +48,8 @@ def at_lift(three: Three, x: float) -> float:
 def carried(three: Three, p: float, q: float) -> Three:
     """The three numbers of C and T as those of C and `p T + q C`."""
     (gap, cross, base), r = three, p + q - 1.0
-    return p * p * gap - 2.0 * p * r * cross + r * r * base, p * cross - r * base, base
+    held = max(exact_sum([p * p * gap, -2.0 * p * r * cross, r * r * base]), 0.0)
+    return held, p * cross - r * base, base
 
 
 class Applied(NamedTuple):

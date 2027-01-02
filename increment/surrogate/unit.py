@@ -28,7 +28,7 @@ from increment.cells import (
 )
 from increment.errors import refuse
 from increment.metrics import Metric, written
-from increment.moments import Moments, spread, weighted
+from increment.moments import Moments, covariance, spread, weighted
 from increment.numerics import welch_df
 from increment.plan import first_test
 from increment.spec import Spec
@@ -191,15 +191,26 @@ def _own_three(
     # Both adjusted means share the pooled covariate mean, so their errors are correlated.
     both = index.weighted_pair(pair, covariate)
     theta = Fraction(cast(float, compare.slope(both, 1, 0)))
-    total = both[0].n + both[1].n
-    w0, w1 = Fraction(both[0].n, total), Fraction(both[1].n, total)
+    w1 = Fraction(both[1].n, both[0].n + both[1].n)
     one_t = [(0, Fraction(1)), (1, -theta)]
-    gap = spread(both[0], one_t) / both[0].n + spread(both[1], one_t) / both[1].n
-    base = spread(both[0], [(0, Fraction(1)), (1, -theta * w1)]) / both[0].n
-    base += spread(both[1], [(1, theta * w1)]) / both[1].n
-    var_t = spread(both[1], [(0, Fraction(1)), (1, -theta * w0)]) / both[1].n
-    var_t += spread(both[0], [(1, theta * w0)]) / both[0].n
-    return float(gap), float((gap + base - var_t) / 2), float(base)
+    c_weights = ([(0, Fraction(1)), (1, -theta * w1)], [(1, theta * w1)])
+    gap = cross = base = Fraction(0)
+    for sign, arm, c_w in zip((1, -1), both, c_weights, strict=True):
+        g_part, b_part = spread(arm, one_t) / arm.n, spread(arm, c_w) / arm.n
+        gap, base = gap + g_part, base + b_part
+        if g_part and b_part:
+            each = {j for j in (0, 1) if covariance(arm, j, j)}
+            pair_cov = sum(
+                (
+                    a * b * Fraction(covariance(arm, i, j))
+                    for i, a in one_t
+                    for j, b in c_w
+                    if i in each and j in each
+                ),
+                Fraction(0),
+            )
+            cross += sign * pair_cov / arm.n
+    return float(gap), float(cross), float(base)
 
 
 def _calibrated(

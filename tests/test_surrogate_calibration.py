@@ -255,6 +255,15 @@ def test_a_calibrated_row_with_a_covariate_keeps_its_users_error(bare, made):
     (row,), (today,) = (_once(one, table, covariate="z").rows for one in (sloped, bare))
     for name in ("users_log_lift_se", "log_lift_se", "users_diff_se", "diff_se"):
         assert getattr(row, name) == pytest.approx(getattr(today, name), rel=1e-3), name
+    # A covariate that explains the index to rounding must stay positive semi-definite.
+    z = np.random.default_rng(1).normal(0.0, 1.0, 200)
+    treated = np.arange(200) >= 100
+    s1 = np.where(treated, 10.001 + z, 10.0 + (1.0 + 1e-8) * z)
+    tight = pl.DataFrame({"arm": np.where(treated, "t", "c"), "z": z, "s1": s1, "y": s1})
+    scored = incr.surrogate.scored("s1", outcome="y")
+    checked = _given(scored, incr.surrogate.check(scored, {"a": tight}, **ARMS), X, OFF)
+    narrow = _once(checked, tight, covariate="z").rows[0]
+    assert narrow.method == "calibrated_index" and narrow.users_diff_se >= 0.0
 
 
 @both
