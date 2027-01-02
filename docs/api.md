@@ -211,6 +211,8 @@ Plan(n_total=20000, n_control=10000, n_treatment=10000, lift=0.1 (+10%), power=0
 
 `n_total` counts all arms. Pass a `spec` and `metric=` to size a metric for the test it will get there: its share of `alpha`, its margin, its looks. [Planning](guides/planning.md) has clusters, segments, percentiles and monitored experiments.
 
+An experiment with `incr.Interleaved` is sized from a pilot of the two rankers: `incr.Baseline.from_data(..., design=incr.Interleaved())`. Every user sees both, so `power` and `mde` take `n_total=`, and there is no `n_control=`, `n_treatment=` or unequal `allocation=`. [How many users](guides/interleaving.md#how-many-users).
+
 ## 7. What if the events are in a warehouse?
 
 Say who was exposed, and what to measure on them afterwards. The tables are [Ibis](https://ibis-project.org) tables; one query is sent. For means, conversions and ratios only totals come back; percentiles, several covariates, a category as covariate and looks fetch a row per user ([how much that is](guides/warehouse.md)).
@@ -391,6 +393,8 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | We could only encourage people | `design=incr.Encouragement(uptake="clicked", exclusion="...")` | [encouragement](guides/encouragement.md) |
 | People chose for themselves | `design=incr.Observational(adjust=["tenure_days", "plan"])` | [not randomized](guides/not-randomized.md) |
 | Which of two rankers do users choose from? | `incr.analyze(df, unit="user", arm="ranker", control="current", design=incr.Interleaved(first_picks={"current": 5012, "new": 4988}), metrics=[...])` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each click? | `incr.interleaving.credit(shown, {"clicks": clicks}, unit="user")` | [interleaving](guides/interleaving.md) |
+| Which ranker earned each order? | `incr.interleaving.credit(shown, {"clicks": clicks, "orders": orders}, unit="user", within=timedelta(days=7))` | [interleaving](guides/interleaving.md#orders) |
 | How does it develop day by day? | `trend="cumulative"` | [days](guides/days.md) |
 | Is the data in order? | `incr.health.check(df, spec)` | [data checks](guides/health.md) |
 | **Beyond one result** | | |
@@ -406,6 +410,7 @@ Every refusal is an `incr.IncrementError` with `code`, `field`, `value`, `allowe
 | Would another policy have earned more? | `incr.logged_policy.compare(trace, target=new, reference=old)` | [logged policies](guides/logged-policies.md) |
 | Which arm does this user get? | `incr.assignment.compile(config).assign("checkout", "user-42")` | [assignment](guides/assignment.md) |
 | Where should a bandit send traffic? | `incr.assignment.bandit_weights(df, arm="model", metrics=[incr.mean("cost")], minimize="cost")`, on a row for each unit, or on each arm's sums without the keywords of a table | [assignment](guides/assignment.md) |
+| Which ranker's item comes next, for each user? | `incr.assignment.interleave("ranking", "user-6", "req-81", {"current": current_items, "new": new_items})` | [interleaving](guides/interleaving.md) |
 | I only have averages, not users | `incr.Summary.from_stats(stats, metrics=[incr.mean("revenue")])`, then `analyze` it | [summaries](guides/summaries.md) |
 
 ## The options
