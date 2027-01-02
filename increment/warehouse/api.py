@@ -788,8 +788,9 @@ class _Exposed(_UnitStatement):
             while one is not None and is_outcome(one):
                 chain.append(self.fact[f"edge_{self.found.source(one)}"])
                 one = self.data.measures.get(one.follows) if one.follows else None
-            days.append(None if None in chain else min(chain, default=None))
-        return min(filter(None, days), default=None)
+            if chain:
+                days.append(None if None in chain else min(chain))
+        return None if None in days else min(days, default=None)
 
     def trigger(self) -> Trigger | None:
         said = self.data

@@ -2815,7 +2815,10 @@ def test_a_step_waits_for_the_table_of_the_step_before_it(funnel_con):
             "viewed": measure.count(_ev(con), days=7),
             "carted": measure.occurred(_ev(con), days=7, after="viewed"),
         },
-        lambda con: {"carted": measure.occurred(_ev(con), pre_days=7, after="viewed")},
+        lambda con: {
+            "viewed": measure.occurred(_ev(con), days=7, where=_.kind == "view"),
+            "carted": measure.occurred(_ev(con), pre_days=7, after="viewed"),
+        },
         lambda con: {
             "viewed": measure.occurred(_ev(con), days=7, where=_.kind == "view"),
             "carted": measure.occurred(_ev(con), days=7, after="viewed"),
@@ -2846,6 +2849,31 @@ def test_a_saved_funnel_still_refuses_a_later_step_that_does_not_follow(funnel_c
     loaded = incr.Spec.from_dict(spec.to_dict())
     with pytest.raises(IncrementError):
         incr.analyze(_funnel_data(funnel_con, measures), control="a", metrics=loaded.metrics)
+
+
+@pytest.mark.integration
+def test_a_funnel_suffix_still_accounts_for_earlier_steps_and_missing_edges(funnel_con):
+    measures = _steps(funnel_con)
+    suffix = incr.funnel("carted", "bought")
+    found = incr.analyze(_funnel_data(funnel_con, measures), control="a", metrics=suffix)
+    assert not any(n.code == "no_events" for n in found.notes)
+
+    empty = pl.DataFrame(schema={"user": pl.Utf8, "ts": pl.Datetime, "kind": pl.Utf8})
+    empty_carts = measure.Events(
+        funnel_con.create_table("empty_carts", empty.to_arrow()), time="ts"
+    )
+    lagging = {
+        "viewed": measures["viewed"],
+        "carted": measure.occurred(empty_carts, days=7, where=_.kind == "cart", after="viewed"),
+    }
+    data = _funnel_data(
+        funnel_con,
+        lagging,
+        observed_through="latest_event",
+        trigger=measure.occurred(_ev(funnel_con), where=_.kind == "view"),
+    )
+    rows = incr.health.check(data, control="a", metrics=incr.funnel("viewed", "carted")).rows
+    assert [r.metric for r in rows if r.check == "trigger_days"] == ["viewed"]
 
 
 def _ev(con: object) -> measure.Events:
