@@ -214,7 +214,8 @@ def _over_schedules(panel: Panel, measure: PeriodValues, found: SwitchbackEstima
         return False
     # Whole numbers that no float tells apart stay with Student's t, which is exact.
     held = measure.outcome
-    return bool(held.coarse or held.values.max() - held.values.min() <= 2**53)
+    whole = not held.coarse and held.unit == 1
+    return not (whole and held.values.max() - held.values.min() > 2**53)
 
 
 def baseline(data: object, metric: Metric, spec: Spec) -> object:

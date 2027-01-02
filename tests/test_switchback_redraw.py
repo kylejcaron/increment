@@ -103,6 +103,17 @@ def test_a_design_with_more_than_a_thousand_draws_is_tested_by_students_t():
     )
 
 
+def test_amounts_with_many_decimals_are_tested_over_the_schedules_too():
+    schedule = scheduled(HALF, cycles=9, units=("n", "s", "e"))
+    table = panel(schedule)
+    found = [
+        incr.analyze(table.with_columns(y=y), design=schedule, metrics=METRICS[:1]).rows[0]
+        for y in (pl.col("y"), pl.col("y").cast(pl.Decimal(38, 15)))
+    ]
+    assert {row.method for row in found} == {"switchback_unit_schedule"}
+    assert found[1].p_value == pytest.approx(found[0].p_value, rel=1e-9)
+
+
 def test_too_few_schedules_leave_the_points_and_no_interval():
     schedule = scheduled(HALF, cycles=2, units=("n", "s"))
     row = incr.analyze(panel(schedule), design=schedule, metrics=METRICS[:1], alpha=0.05).rows[0]

@@ -219,7 +219,8 @@ THIRD = Baseline.conversion(FixedCount(periods=3, treated={"t": 1}, **SHARED), 0
     ],
 )
 def test_a_design_with_too_few_schedules_has_no_power(base, diff, alternative, cycles):
-    # The least p-value is the mirror's chance times the typical schedule's, to the draws (§2.6).
+    # The least p-value is the mirror's chance times the typical schedule's, to the draws, among the
+    # schedules that are read (§2.6).
     plan = incr.power(base, diff=diff, cycles=cycles, alternative=alternative)
     assert (plan.power, plan.reason) == (0, "too_few_schedules")
 
