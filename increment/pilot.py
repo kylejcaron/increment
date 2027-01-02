@@ -126,10 +126,11 @@ def after_weeks(data: object, spec: Spec, weeks: int) -> object:
     days = 7 * check_count("weeks", weeks)
     if _is_log(data):
         last = _units.require(source_of(data), "held")(data, spec.metrics[0])
+        if last is not None and data.end is not None:
+            last = min(last, data.end)  # nobody entered later
         _check_held(0 if last is None else (last - data.start).days + 1, days, weeks)
         stop = data.start + timedelta(days=days - 1)
-        end = stop if data.end is None else min(data.end, stop)
-        return replace(data, end=end, observed_through=stop, observation_end=None)
+        return replace(data, end=stop, observed_through=stop, observation_end=None)
     names = {"unit": spec.unit, "date": spec.date, "exposed": spec.exposed}
     if isinstance(data, Summary) or source_of(data) or None in names.values():
         route = "data=<a table of users by day, in memory>, with unit=, date= and exposed="

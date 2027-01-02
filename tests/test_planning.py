@@ -910,6 +910,11 @@ def test_a_plan_for_a_longer_run_takes_another_size():
         (PAST, DAYS | {"weeks": 5}, "out_of_range"),
         (PAST.filter(pl.col("day") < DAY + timedelta(days=3)), DAYS | {"weeks": 1}, "out_of_range"),
         (past_log, {"control": "c", "weeks": 5}, "out_of_range"),
+        (
+            lambda: replace(past_log(), end=DAY + timedelta(days=6)),
+            {"control": "c", "weeks": 2},
+            "out_of_range",
+        ),
         (PAST.unique("user_id"), {"weeks": 1}, "unsupported"),
         (incr.summarize(PAST, metrics=[incr.mean("spent")], arm="user_id", **DAYS),
          {"weeks": 1}, "unsupported"),
